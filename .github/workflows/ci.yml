@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: ["master", "main", "feature/**"]
+  pull_request:
+
+jobs:
+  pc-receiver:
+    name: Rust Receiver (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/pc-receiver/package-lock.json
+      - name: Test Receiver core
+        run: cargo test --manifest-path apps/pc-receiver/Cargo.toml --locked
+      - name: Check Receiver desktop
+        run: cargo check --manifest-path apps/pc-receiver/src-tauri/Cargo.toml --locked
+      - name: Test Receiver desktop
+        run: cargo test --manifest-path apps/pc-receiver/src-tauri/Cargo.toml --locked
+      - name: Install UI dependencies
+        run: npm ci --prefix apps/pc-receiver
+      - name: Check versions
+        run: npm run check:versions --prefix apps/pc-receiver
+      - name: Build UI
+        run: npm run build --prefix apps/pc-receiver
+
+  swift-and-ios:
+    name: Swift Core Tests & iOS Build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Swift Core package tests
+        run: swift test
+      - name: Build unsigned iOS application
+        run: |
+          xcodebuild -project apps/ios/pocket-keys.xcodeproj \
+            -scheme pocket-keys -sdk iphoneos \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build

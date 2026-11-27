@@ -1,0 +1,148 @@
+{
+  "configuration_version": "ja-short-v2",
+  "catalog_signature": "481f7744a77a808af9352fc0409d85c1bb716aa1e426197818f711f2752156ca",
+  "results": [
+    {
+      "result_schema_version": 2,
+      "configuration_version": "ja-short-v2",
+      "participant_id": "P001",
+      "session_id": "session_1",
+      "method": "conventional",
+      "task_id": "task_a",
+      "clock_basis": "pc_monotonic",
+      "normalization": "NFC_unicode_scalars_exact",
+      "trials": [
+        {
+          "task_id": "ja_a1",
+          "position": 1,
+          "genre": "daily_schedule",
+          "outcome": "completed",
+          "duration_seconds": 10.0,
+          "expected_character_count": 23,
+          "response_character_count": 23,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        },
+        {
+          "task_id": "ja_a2",
+          "position": 2,
+          "genre": "daily_thanks",
+          "outcome": "completed",
+          "duration_seconds": 10.0,
+          "expected_character_count": 26,
+          "response_character_count": 26,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        },
+        {
+          "task_id": "ja_a3",
+          "position": 3,
+          "genre": "business_request",
+          "outcome": "completed",
+          "duration_seconds": 10.0,
+          "expected_character_count": 23,
+          "response_character_count": 23,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        },
+        {
+          "task_id": "ja_a4",
+          "position": 4,
+          "genre": "business_report",
+          "outcome": "completed",
+          "duration_seconds": 10.0,
+          "expected_character_count": 25,
+          "response_character_count": 25,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        }
+      ],
+      "measurement_id": "11111111-2222-4333-8444-555555555551",
+      "start_timestamp_utc": "2026-10-19T00:00:00Z",
+      "end_timestamp_utc": "2026-10-19T00:02:00Z"
+    },
+    {
+      "result_schema_version": 2,
+      "configuration_version": "ja-short-v2",
+      "participant_id": "P001",
+      "session_id": "session_2",
+      "method": "assistive_input",
+      "task_id": "task_b",
+      "clock_basis": "pc_monotonic",
+      "normalization": "NFC_unicode_scalars_exact",
+      "trials": [
+        {
+          "task_id": "ja_b3",
+          "position": 1,
+          "genre": "business_request",
+          "outcome": "completed",
+          "duration_seconds": 10.0,
+          "expected_character_count": 24,
+          "response_character_count": 24,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        },
+        {
+          "task_id": "ja_b4",
+          "position": 2,
+          "genre": "business_report",
+          "outcome": "completed",
+          "duration_seconds": 10.0,
+          "expected_character_count": 25,
+          "response_character_count": 25,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        },
+        {
+          "task_id": "ja_b1",
+          "position": 3,
+          "genre": "daily_schedule",
+          "outcome": "completed",
+          "duration_seconds": 10.0,
+          "expected_character_count": 24,
+          "response_character_count": 24,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        },
+        {
+          "task_id": "ja_b2",
+          "position": 4,
+          "genre": "daily_thanks",
+          "outcome": "completed",
+          "duration_seconds": 10.0,
+          "expected_character_count": 26,
+          "response_character_count": 26,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        }
+      ],
+      "measurement_id": "11111111-2222-4333-8444-555555555552",
+      "start_timestamp_utc": "2026-10-19T00:00:00Z",
+      "end_timestamp_utc": "2026-10-19T00:02:00Z"
+    }
+  ]
+}

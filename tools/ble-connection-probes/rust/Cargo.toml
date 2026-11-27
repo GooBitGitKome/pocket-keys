@@ -1,0 +1,12 @@
+[package]
+name = "pocket-keys-ble-connection-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+btleplug = "=0.13.5"
+futures = "0.3"
+pocket-keys-receiver-core = { path = "../../../apps/pc-receiver" }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
+uuid = "1"

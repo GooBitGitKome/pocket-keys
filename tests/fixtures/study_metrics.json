@@ -1,0 +1,318 @@
+[
+  {
+    "name": "completed",
+    "payload": {
+      "result_schema_version": 1,
+      "configuration_version": "ja-short-v1",
+      "participant_id": "P001",
+      "session_id": "session_1",
+      "method": "conventional",
+      "task_id": "task_a",
+      "clock_basis": "pc_monotonic",
+      "normalization": "NFC_unicode_scalars_exact",
+      "trials": [
+        {
+          "task_id": "ja_a1",
+          "position": 1,
+          "genre": "daily_schedule",
+          "outcome": "completed",
+          "duration_seconds": 10.0,
+          "expected_character_count": 23,
+          "response_character_count": 23,
+          "substitutions": 1,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        },
+        {
+          "task_id": "ja_a2",
+          "position": 2,
+          "genre": "daily_thanks",
+          "outcome": "completed",
+          "duration_seconds": 20.0,
+          "expected_character_count": 26,
+          "response_character_count": 26,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        },
+        {
+          "task_id": "ja_a3",
+          "position": 3,
+          "genre": "business_request",
+          "outcome": "completed",
+          "duration_seconds": 30.0,
+          "expected_character_count": 23,
+          "response_character_count": 23,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": null,
+          "correction_missing_reason": "not_observed"
+        },
+        {
+          "task_id": "ja_a4",
+          "position": 4,
+          "genre": "business_report",
+          "outcome": "completed",
+          "duration_seconds": 40.0,
+          "expected_character_count": 25,
+          "response_character_count": 25,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        }
+      ]
+    },
+    "expected": {
+      "completed_trial_count": 4,
+      "scored_trial_count": 4,
+      "duration_seconds": 100,
+      "input_speed_cpm": 58.2,
+      "edit_error_count": 1,
+      "character_error_rate": 0.010309278350515464
+    }
+  },
+  {
+    "name": "aborted",
+    "payload": {
+      "result_schema_version": 1,
+      "configuration_version": "ja-short-v1",
+      "participant_id": "P001",
+      "session_id": "session_1",
+      "method": "conventional",
+      "task_id": "task_a",
+      "clock_basis": "pc_monotonic",
+      "normalization": "NFC_unicode_scalars_exact",
+      "trials": [
+        {
+          "task_id": "ja_a1",
+          "position": 1,
+          "genre": "daily_schedule",
+          "outcome": "aborted",
+          "duration_seconds": 3.0,
+          "expected_character_count": 23,
+          "response_character_count": 0,
+          "substitutions": 0,
+          "deletions": 23,
+          "insertions": 0,
+          "correction_count": null,
+          "correction_missing_reason": "not_observed"
+        },
+        {
+          "task_id": "ja_a2",
+          "position": 2,
+          "genre": "daily_thanks",
+          "outcome": "not_started",
+          "duration_seconds": null,
+          "expected_character_count": 26,
+          "response_character_count": null,
+          "substitutions": null,
+          "deletions": null,
+          "insertions": null,
+          "correction_count": null,
+          "correction_missing_reason": "not_observed"
+        },
+        {
+          "task_id": "ja_a3",
+          "position": 3,
+          "genre": "business_request",
+          "outcome": "not_started",
+          "duration_seconds": null,
+          "expected_character_count": 23,
+          "response_character_count": null,
+          "substitutions": null,
+          "deletions": null,
+          "insertions": null,
+          "correction_count": null,
+          "correction_missing_reason": "not_observed"
+        },
+        {
+          "task_id": "ja_a4",
+          "position": 4,
+          "genre": "business_report",
+          "outcome": "not_started",
+          "duration_seconds": null,
+          "expected_character_count": 25,
+          "response_character_count": null,
+          "substitutions": null,
+          "deletions": null,
+          "insertions": null,
+          "correction_count": null,
+          "correction_missing_reason": "not_observed"
+        }
+      ]
+    },
+    "expected": {
+      "completed_trial_count": 0,
+      "scored_trial_count": 1,
+      "duration_seconds": null,
+      "input_speed_cpm": null,
+      "edit_error_count": 23,
+      "character_error_rate": 1
+    }
+  },
+  {
+    "name": "zero_duration",
+    "payload": {
+      "result_schema_version": 1,
+      "configuration_version": "ja-short-v1",
+      "participant_id": "P001",
+      "session_id": "session_1",
+      "method": "conventional",
+      "task_id": "task_a",
+      "clock_basis": "pc_monotonic",
+      "normalization": "NFC_unicode_scalars_exact",
+      "trials": [
+        {
+          "task_id": "ja_a1",
+          "position": 1,
+          "genre": "daily_schedule",
+          "outcome": "completed",
+          "duration_seconds": 0,
+          "expected_character_count": 23,
+          "response_character_count": 23,
+          "substitutions": 1,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        },
+        {
+          "task_id": "ja_a2",
+          "position": 2,
+          "genre": "daily_thanks",
+          "outcome": "completed",
+          "duration_seconds": 0,
+          "expected_character_count": 26,
+          "response_character_count": 26,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        },
+        {
+          "task_id": "ja_a3",
+          "position": 3,
+          "genre": "business_request",
+          "outcome": "completed",
+          "duration_seconds": 0,
+          "expected_character_count": 23,
+          "response_character_count": 23,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": null,
+          "correction_missing_reason": "not_observed"
+        },
+        {
+          "task_id": "ja_a4",
+          "position": 4,
+          "genre": "business_report",
+          "outcome": "completed",
+          "duration_seconds": 0,
+          "expected_character_count": 25,
+          "response_character_count": 25,
+          "substitutions": 0,
+          "deletions": 0,
+          "insertions": 0,
+          "correction_count": 0,
+          "correction_missing_reason": null
+        }
+      ]
+    },
+    "expected": {
+      "completed_trial_count": 4,
+      "scored_trial_count": 4,
+      "duration_seconds": 0,
+      "input_speed_cpm": null,
+      "edit_error_count": 1,
+      "character_error_rate": 0.010309278350515464
+    }
+  },
+  {
+    "name": "not_started",
+    "payload": {
+      "result_schema_version": 1,
+      "configuration_version": "ja-short-v1",
+      "participant_id": "P001",
+      "session_id": "session_1",
+      "method": "conventional",
+      "task_id": "task_a",
+      "clock_basis": "pc_monotonic",
+      "normalization": "NFC_unicode_scalars_exact",
+      "trials": [
+        {
+          "task_id": "ja_a1",
+          "position": 1,
+          "genre": "daily_schedule",
+          "outcome": "not_started",
+          "duration_seconds": null,
+          "expected_character_count": 23,
+          "response_character_count": null,
+          "substitutions": null,
+          "deletions": null,
+          "insertions": null,
+          "correction_count": null,
+          "correction_missing_reason": "not_observed"
+        },
+        {
+          "task_id": "ja_a2",
+          "position": 2,
+          "genre": "daily_thanks",
+          "outcome": "not_started",
+          "duration_seconds": null,
+          "expected_character_count": 26,
+          "response_character_count": null,
+          "substitutions": null,
+          "deletions": null,
+          "insertions": null,
+          "correction_count": null,
+          "correction_missing_reason": "not_observed"
+        },
+        {
+          "task_id": "ja_a3",
+          "position": 3,
+          "genre": "business_request",
+          "outcome": "not_started",
+          "duration_seconds": null,
+          "expected_character_count": 23,
+          "response_character_count": null,
+          "substitutions": null,
+          "deletions": null,
+          "insertions": null,
+          "correction_count": null,
+          "correction_missing_reason": "not_observed"
+        },
+        {
+          "task_id": "ja_a4",
+          "position": 4,
+          "genre": "business_report",
+          "outcome": "not_started",
+          "duration_seconds": null,
+          "expected_character_count": 25,
+          "response_character_count": null,
+          "substitutions": null,
+          "deletions": null,
+          "insertions": null,
+          "correction_count": null,
+          "correction_missing_reason": "not_observed"
+        }
+      ]
+    },
+    "expected": {
+      "completed_trial_count": 0,
+      "scored_trial_count": 0,
+      "duration_seconds": null,
+      "input_speed_cpm": null,
+      "edit_error_count": null,
+      "character_error_rate": null
+    }
+  }
+]

@@ -1,0 +1,110 @@
+{
+  "configuration_version": "ja-short-v2",
+  "tasks": [
+    {
+      "task_id": "task_a",
+      "title": "課題 A（サンプル）",
+      "instructions": "次の文章を、PC の文章入力欄へ入力してください。課題文は試験用サンプルです。",
+      "prompt": "明日の午前十時に市役所へ行き、書類を提出してください。",
+      "expected_character_count": 27,
+      "researcher_notes": "Sample only. Pilot and replace with study-approved matched tasks."
+    },
+    {
+      "task_id": "task_b",
+      "title": "課題 B（サンプル）",
+      "instructions": "次の文章を、PC の文章入力欄へ入力してください。課題文は試験用サンプルです。",
+      "prompt": "来週の火曜日に病院へ電話し、予約を確認してくださいね。",
+      "expected_character_count": 27,
+      "researcher_notes": "Sample only. Pilot and replace with study-approved matched tasks."
+    },
+    {
+      "task_id": "ja_a1",
+      "set_id": "a",
+      "genre": "daily_schedule",
+      "title": "A1 日常：連絡・予定調整",
+      "instructions": "できるだけ速く正確に入力し、間違いは普段どおり修正してください。PC側の「開始」から「完了」まで計測します。音声入力・定型文は使いません。",
+      "prompt": "明日は午後3時に駅の改札で待ち合わせましょう。",
+      "expected_character_count": 23,
+      "researcher_notes": "Original study draft; equivalence requires pilot testing."
+    },
+    {
+      "task_id": "ja_b1",
+      "set_id": "b",
+      "genre": "daily_schedule",
+      "title": "B1 日常：連絡・予定調整",
+      "instructions": "できるだけ速く正確に入力し、間違いは普段どおり修正してください。PC側の「開始」から「完了」まで計測します。音声入力・定型文は使いません。",
+      "prompt": "明日は午後2時に店の入り口で待ち合わせましょう。",
+      "expected_character_count": 24,
+      "researcher_notes": "Original study draft; equivalence requires pilot testing."
+    },
+    {
+      "task_id": "ja_a2",
+      "set_id": "a",
+      "genre": "daily_thanks",
+      "title": "A2 日常：お願い・お礼",
+      "instructions": "できるだけ速く正確に入力し、間違いは普段どおり修正してください。PC側の「開始」から「完了」まで計測します。音声入力・定型文は使いません。",
+      "prompt": "荷物を届けてくれてありがとう。また今度、連絡します。",
+      "expected_character_count": 26,
+      "researcher_notes": "Original study draft; equivalence requires pilot testing."
+    },
+    {
+      "task_id": "ja_b2",
+      "set_id": "b",
+      "genre": "daily_thanks",
+      "title": "B2 日常：お願い・お礼",
+      "instructions": "できるだけ速く正確に入力し、間違いは普段どおり修正してください。PC側の「開始」から「完了」まで計測します。音声入力・定型文は使いません。",
+      "prompt": "写真を送ってくれてありがとう。また後で、連絡します。",
+      "expected_character_count": 26,
+      "researcher_notes": "Original study draft; equivalence requires pilot testing."
+    },
+    {
+      "task_id": "ja_a3",
+      "set_id": "a",
+      "genre": "business_request",
+      "title": "A3 ビジネス：日程調整・依頼",
+      "instructions": "できるだけ速く正確に入力し、間違いは普段どおり修正してください。PC側の「開始」から「完了」まで計測します。音声入力・定型文は使いません。",
+      "prompt": "次回の会議は火曜日の午前10時でお願いします。",
+      "expected_character_count": 23,
+      "researcher_notes": "Original study draft; equivalence requires pilot testing."
+    },
+    {
+      "task_id": "ja_b3",
+      "set_id": "b",
+      "genre": "business_request",
+      "title": "B3 ビジネス：日程調整・依頼",
+      "instructions": "できるだけ速く正確に入力し、間違いは普段どおり修正してください。PC側の「開始」から「完了」まで計測します。音声入力・定型文は使いません。",
+      "prompt": "次回の打合せは木曜日の午前11時でお願いします。",
+      "expected_character_count": 24,
+      "researcher_notes": "Original study draft; equivalence requires pilot testing."
+    },
+    {
+      "task_id": "ja_a4",
+      "set_id": "a",
+      "genre": "business_report",
+      "title": "A4 ビジネス：報告・確認",
+      "instructions": "できるだけ速く正確に入力し、間違いは普段どおり修正してください。PC側の「開始」から「完了」まで計測します。音声入力・定型文は使いません。",
+      "prompt": "資料を修正しましたので、内容の確認をお願いします。",
+      "expected_character_count": 25,
+      "researcher_notes": "Original study draft; equivalence requires pilot testing."
+    },
+    {
+      "task_id": "ja_b4",
+      "set_id": "b",
+      "genre": "business_report",
+      "title": "B4 ビジネス：報告・確認",
+      "instructions": "できるだけ速く正確に入力し、間違いは普段どおり修正してください。PC側の「開始」から「完了」まで計測します。音声入力・定型文は使いません。",
+      "prompt": "書類を作成しましたので、内容の確認をお願いします。",
+      "expected_character_count": 25,
+      "researcher_notes": "Original study draft; equivalence requires pilot testing."
+    }
+  ],
+  "practice_tasks": [
+    {
+      "task_id": "practice_1",
+      "title": "練習 1",
+      "instructions": "練習は採点・保存しません。",
+      "prompt": "今日は天気がよいので、近くの公園へ行きます。",
+      "expected_character_count": 22
+    }
+  ]
+}

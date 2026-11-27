@@ -1,0 +1,58 @@
+name: Build unsigned installer candidates
+
+# Manual internal verification only; no signing, release, or publication.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/pc-receiver/package-lock.json
+      - run: npm ci --prefix apps/pc-receiver
+      - run: npm run check:versions --prefix apps/pc-receiver
+      - run: cargo test --manifest-path apps/pc-receiver/Cargo.toml --locked
+      - run: cargo test --manifest-path apps/pc-receiver/src-tauri/Cargo.toml --locked
+      - run: npm run tauri --prefix apps/pc-receiver -- build --target x86_64-pc-windows-msvc --bundles nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-windows-x64-installer
+          path: apps/pc-receiver/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-arm64:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/pc-receiver/package-lock.json
+      - run: npm ci --prefix apps/pc-receiver
+      - run: npm run check:versions --prefix apps/pc-receiver
+      - run: cargo test --manifest-path apps/pc-receiver/Cargo.toml --locked
+      - run: cargo test --manifest-path apps/pc-receiver/src-tauri/Cargo.toml --locked
+      - run: npm run tauri --prefix apps/pc-receiver -- build --target aarch64-apple-darwin --bundles app
+      - run: apps/pc-receiver/scripts/package-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-macos-arm64-installer
+          path: apps/pc-receiver/src-tauri/target/aarch64-apple-darwin/release/bundle/pkg/*-unsigned.pkg
+          if-no-files-found: error
+          retention-days: 7

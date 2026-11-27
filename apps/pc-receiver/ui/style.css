@@ -1,0 +1,25 @@
+:root { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #17334a; background: #f3f7fa; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 580px; margin: 0 auto; padding: 32px; }
+h1 { margin: 0; font-size: 32px; }
+header p { margin: 4px 0 24px; font-size: 18px; }
+.status { min-height: 140px; padding: 24px; background: white; border: 2px solid #c5d6e0; border-radius: 18px; }
+.state { font-size: 28px; font-weight: 700; }
+.status p { margin-bottom: 0; font-size: 18px; }
+.permission-setup { margin-bottom: 24px; padding: 20px; background: white; border: 2px solid #075a78; border-radius: 18px; }
+.permission-setup h2 { margin: 0 0 8px; font-size: 24px; }
+.permission-setup > p { margin: 0 0 16px; font-size: 17px; }
+.permission-card { margin-top: 12px; padding: 14px; border: 1px solid #9cabaf; border-radius: 12px; }
+.permission-card h3 { margin: 0; font-size: 19px; }
+.permission-card p { margin: 8px 0 12px; font-size: 16px; }
+.permission-card button, .permission-setup > button { min-height: 56px; margin-top: 8px; font-size: 18px; }
+.permission-setup .permission-secondary { background: white; color: #17334a; }
+.error { color: #9a1e1e; font-size: 18px; }
+.actions, .settings { display: grid; gap: 20px; margin-top: 24px; }
+button { width: 100%; min-height: 72px; border: 2px solid #075a78; border-radius: 16px; background: #086a8d; color: white; font-size: 22px; font-weight: 700; cursor: pointer; }
+button:disabled { background: #dce5e9; color: #41515a; border-color: #9cabaf; cursor: default; }
+button:focus-visible { outline: 4px solid #db7a00; outline-offset: 3px; }
+.secondary, .settings button { margin-top: 24px; min-height: 64px; background: white; color: #17334a; font-size: 19px; }
+.settings button { margin-top: 0; }
+@media (max-width: 450px) { main { padding: 20px; } }

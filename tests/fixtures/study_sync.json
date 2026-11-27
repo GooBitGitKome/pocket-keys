@@ -1,0 +1,115 @@
+{
+  "request": {
+    "id": "550E8400-E29B-41D4-A716-446655440000",
+    "type": "studySync",
+    "payload": {
+      "sync_id": "11111111-2222-4333-8444-555555555555",
+      "revision": 0,
+      "participant_id": "P002",
+      "session_id": "session_1",
+      "method": "assistive_input",
+      "task_id": "task_a",
+      "configuration_version": "ja-short-v1",
+      "catalog_signature": "04eaee30331824a1335896a494a89491eef36e706b6e100b1393ec69dd3a9fe7",
+      "action": "poll"
+    }
+  },
+  "state": {
+    "id": "550E8400-E29B-41D4-A716-446655440000",
+    "type": "studyState",
+    "payload": {
+      "sync_id": "11111111-2222-4333-8444-555555555555",
+      "revision": 2,
+      "stage": "practice_running",
+      "task_id": "practice_1",
+      "acknowledged": true,
+      "confirmed": false,
+      "cancelled": false
+    }
+  },
+  "repeat_request": {
+    "id": "550E8400-E29B-41D4-A716-446655440002",
+    "type": "studySync",
+    "payload": {
+      "sync_id": "11111111-2222-4333-8444-555555555555",
+      "revision": 0,
+      "participant_id": "P002",
+      "session_id": "session_1",
+      "method": "assistive_input",
+      "task_id": "task_a",
+      "configuration_version": "ja-short-v1",
+      "catalog_signature": "04eaee30331824a1335896a494a89491eef36e706b6e100b1393ec69dd3a9fe7",
+      "action": "poll",
+      "attempt_number": 2
+    }
+  },
+  "repeat_results": {
+    "result_schema_version": 1,
+    "configuration_version": "ja-short-v1",
+    "participant_id": "P001",
+    "session_id": "session_1",
+    "method": "conventional",
+    "task_id": "task_a",
+    "clock_basis": "pc_monotonic",
+    "normalization": "NFC_unicode_scalars_exact",
+    "trials": [
+      {
+        "task_id": "ja_a1",
+        "position": 1,
+        "genre": "daily_schedule",
+        "outcome": "completed",
+        "duration_seconds": 10.0,
+        "expected_character_count": 23,
+        "response_character_count": 23,
+        "substitutions": 1,
+        "deletions": 0,
+        "insertions": 0,
+        "correction_count": 0,
+        "correction_missing_reason": null
+      },
+      {
+        "task_id": "ja_a2",
+        "position": 2,
+        "genre": "daily_thanks",
+        "outcome": "completed",
+        "duration_seconds": 20.0,
+        "expected_character_count": 26,
+        "response_character_count": 26,
+        "substitutions": 0,
+        "deletions": 0,
+        "insertions": 0,
+        "correction_count": 0,
+        "correction_missing_reason": null
+      },
+      {
+        "task_id": "ja_a3",
+        "position": 3,
+        "genre": "business_request",
+        "outcome": "completed",
+        "duration_seconds": 30.0,
+        "expected_character_count": 23,
+        "response_character_count": 23,
+        "substitutions": 0,
+        "deletions": 0,
+        "insertions": 0,
+        "correction_count": null,
+        "correction_missing_reason": "not_observed"
+      },
+      {
+        "task_id": "ja_a4",
+        "position": 4,
+        "genre": "business_report",
+        "outcome": "completed",
+        "duration_seconds": 40.0,
+        "expected_character_count": 25,
+        "response_character_count": 25,
+        "substitutions": 0,
+        "deletions": 0,
+        "insertions": 0,
+        "correction_count": 0,
+        "correction_missing_reason": null
+      }
+    ],
+    "attempt_number": 2
+  }
+}

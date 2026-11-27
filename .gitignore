@@ -1,0 +1,18 @@
+# The design-only Python utility may create a local environment or caches.
+.venv/
+__pycache__/
+*.py[cod]
+.build/
+.swiftpm/
+.DS_Store
+**/xcuserdata/
+*.xcuserstate
+*.pbxuser
+*.mode1v3
+*.perspectivev3
+*.jsonl
+*.jsonl.1
+DerivedData/
+dist/
+build/
+.presentation-work/

@@ -1,0 +1,92 @@
+# PocketKeys Protocol 2 通信仕様
+
+> 現行のiOS送信アプリとRust PC Receiverの通常入力に用いる通信資料。[現行仕様](specification.md) / [文書案内](README.md)。旧PC研究用メッセージは現行Receiverで非対応。
+
+iOS送信アプリとPC Receiverはprotocol 2を使用する。旧版のFFE0/FFE1・生UTF-8方式とは互換性がない。上位層はJSONメッセージを扱い、BLE固有の分割はTransport内部に閉じ込める。
+
+## 接続
+
+iPhoneはPeripheral、PCはCentral。初期実装は接続先PCを1台に限定する。
+
+| 用途 | UUID末尾ではなく完全な128-bit UUID | プロパティ |
+|---|---|---|
+| Service | `b8300001-8aee-4b2c-9da7-50e441934d31` | primary |
+| TX: iPhone → PC | `b8300002-8aee-4b2c-9da7-50e441934d31` | notify |
+| RX: PC → iPhone | `b8300003-8aee-4b2c-9da7-50e441934d31` | write with response |
+| Status: PC → iPhone | `b8300004-8aee-4b2c-9da7-50e441934d31` | write with response |
+
+PCはサービスUUIDで探索し、TXを購読してからRXにhelloを書く。iPhoneはprotocol version 2を確認した時点で「PC接続中」とする。端末名だけでは接続しない。ACKはStatusへの書き込みで返す。BLE書き込み応答そのものと、OS入力処理後のアプリケーションACKは別物である。
+
+helloは従来互換の `version` を残してReceiver情報を追加する。次は現行の宣言値を使った例である。
+
+```json
+{"type":"hello","version":2,"protocol_version":2,"specification_version":"2.7","application_version":"0.1.0","platform":"macOS","capabilities":["sender_info","trackpad"]}
+```
+
+v2.2以降のSenderはhello受理後、Sender情報をTXから通知する。小さいATT payloadにも対応するため、通常メッセージと同じV2チャンクへ分割する。Receiverは復元後にtypeを判定し、OS入力処理へ渡さない。
+
+```json
+{"id":"550e8400-e29b-41d4-a716-446655440000","type":"senderInfo","payload":{"protocol_version":2,"specification_version":"2.7","application_version":"0.1.0","build_number":"7","platform":"iOS"}}
+```
+
+バージョン情報に本文、端末固有ID、ユーザー情報を含めない。application / specification versionの差だけでは接続を拒否せず、互換性は整数のprotocol versionで判定する。Sender情報が取得できないv2 / v2.1との接続は相手版を不明として継続する。
+
+CoreBluetoothの書き込み要求への応答はコールバックにつき1回とする。[Appleの仕様](https://developer.apple.com/documentation/corebluetooth/cbperipheralmanagerdelegate/peripheralmanager(_:didreceivewrite:))に従い、要求群を検証した後に応答する。PCのhello/ACKは512 bytes以下のJSONをwrite-with-responseで送る。
+
+## メッセージ
+
+```json
+{"id":"550e8400-e29b-41d4-a716-446655440000","type":"text","payload":{"text":"こんにちは"}}
+{"id":"550e8400-e29b-41d4-a716-446655440000","type":"command","payload":{"command":"copy"}}
+{"id":"550e8400-e29b-41d4-a716-446655440000","type":"keyCombination","payload":{"modifiers":["ctrl","shift"],"key":"k"}}
+{"id":"550e8400-e29b-41d4-a716-446655440000","type":"pointer","payload":{"action":"move","x":12,"y":-8}}
+{"id":"550e8400-e29b-41d4-a716-446655440000","type":"pointer","payload":{"action":"scroll","x":0,"y":120}}
+{"id":"550e8400-e29b-41d4-a716-446655440000","type":"pointer","payload":{"action":"click","button":"right"}}
+```
+
+各操作には別のUUIDを発行する。上記IDは形式の説明用。現行の抽象コマンド一覧・通常キー一覧は `apps/pc-receiver/src/message.rs` とSwiftの `CommandModels.swift` に定義する。通常キーは半角の印字可能文字1文字、指定の特殊キー、f1〜f12。修飾キーはcommand/ctrl/option/alt/shift。文字列の大文字小文字を区別する。
+
+`pointer`は`trackpad` capabilityを双方が通知した場合だけ使用する。actionは`move`、`scroll`、`click`。move/scrollの`x`と`y`は符号付き整数で各−2,000〜2,000、clickのbuttonは`left`、`right`、`middle`のいずれか。未対応ReceiverはiPhone側でトラックパッドページを無効にし、Receiver側もSenderInfo capabilityのないポインター操作を拒否する。この追加は既存メッセージとframingを変更しないためprotocol version 2を維持する。
+
+JSON全体は最大262,144 bytes。UTF-8として厳密に検証し、無効なデータを黙って除去しない。テキスト内のNUL・不正なサロゲートは拒否する。ユーザーの入力本文を例外メッセージやログへ流さない。
+
+## TXチャンク
+
+小さいMTUでも利用できるよう、JSONをUTF-8バイト列にしてバイナリヘッダ付きチャンクへ分割する。
+
+| Offset | 長さ | 内容 |
+|---|---|---|
+| 0 | 2 | ASCII `V2` |
+| 2 | 8 | chunk message_id: メッセージUUIDの先頭8 bytes |
+| 10 | 2 | chunk_index（0始まり、big endian） |
+| 12 | 2 | total_chunks（big endian） |
+| 14 | 可変 | JSONのUTF-8バイト列の断片 |
+
+フレーム全体をCentralの `maximumUpdateValueLength` 以下にする。20 bytesのATTペイロードなら本文は6 bytes。文字境界はチャンク間にまたがってよい。全断片を結合してからUTF-8をデコードする。完全なUUIDはJSON内に保持し、復元後にヘッダの短縮IDとの一致を検証する。重複実行判定には短縮IDではなく完全なUUIDを使用する。
+
+通知バッファが満杯になったら送出位置を保持し、CoreBluetoothのready通知で再開する。復元側は順不同・同一断片の重複を受け付ける。不整合な断片、容量超過は破棄する。未完成の復元は最終受信から60秒で期限切れ、同時保持は4件まで。接続が切り替わったら未完成データを破棄する。
+
+`tests/fixtures/protocol.json` をSwift/Rustの共通テストデータとし、20/185 bytesの分割結果をバイト単位で照合する。
+
+## ACKと再送
+
+```json
+{"id":"550e8400-e29b-41d4-a716-446655440000","type":"ack","status":"success"}
+{"id":"550e8400-e29b-41d4-a716-446655440000","type":"ack","status":"error","error":"INPUT_FAILED"}
+```
+
+- 1件ずつ送信する。最終チャンクをBLEに渡してからACK待ち2秒。最大2回、同じIDで再送する。
+- BLEバッファが進まない場合の期限は60秒。切断時は15秒間、接続中の操作の復旧を待つ。再接続時の再送も最大2回の枠に含む。
+- 切断時に未送信のキューは失敗扱いにする。古いショートカットを後から実行しない。
+- PCはOS入力の完了後に結果を保存し、ACKを返す。注入失敗も保存するため、同じIDの再送で部分入力を繰り返さない。
+- 結果はReceiverプロセス内で10分・最大10,000件保持する。BLE切断後も保持。IDが同じでも本文が違う場合は `ID_CONFLICT`。
+- OS入力実行中の切断では処理workerを止めず、結果保存まで進める。ACK消失後の再送は保存済みACKだけを返す。
+- iPhoneはACK成功時だけ送信した文章を消す。失敗時は文章を保持する。結果不明後、同じ文章を再試行するときも同じIDを使う。
+
+ACKはOS入力APIの処理完了を示し、入力先アプリが文章を保存したことまでは保証しない。入力の途中でOSエラーが起きると、一部だけ入力された可能性がある。再送前にはPCの状態を確認する。プロセス再起動・キャッシュ期限切れ後の重複防止は保証範囲外。
+
+## 接続復旧と拡張
+
+PCは切断・探索失敗後に再探索する。iPhoneは購読解除後に再広告し、Bluetooth復帰時にサービスを再登録する。UIからCoreBluetoothを呼び出さない。PCの再試行間隔は接続状態と電源状態で変わるため、現行動作は[仕様](specification.md)と実装を参照する。
+
+現在はiPhoneのアプリを前面で利用する。バックグラウンド常時動作、複数PC切替、独自のセキュアなペアリングは今回の実装対象外。
