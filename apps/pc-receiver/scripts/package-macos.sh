@@ -17,7 +17,7 @@ if [[ ! -d "$app" ]]; then
 fi
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
-if ! lipo -verify_arch arm64 "$app/Contents/MacOS/$executable"; then
+if ! lipo "$app/Contents/MacOS/$executable" -verify_arch arm64; then
   echo "App executable does not contain arm64." >&2
   exit 1
 fi
