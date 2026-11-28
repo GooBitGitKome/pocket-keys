@@ -221,7 +221,9 @@ final class ExperimentTests: XCTestCase {
         let catalog = try XCTUnwrap(legacyCatalog())
         let store = ExperimentStore(directory: directory)
         try store.create(participantID: "P005", catalog: catalog)
-        try store.startSession(participantID: "P005", now: Date(), uptime: 100)
+        // Simulate an earlier boot with uptime greater than the current process uptime.
+        let previousUptime = ProcessInfo.processInfo.systemUptime + 3_600
+        try store.startSession(participantID: "P005", now: Date(), uptime: previousUptime)
 
         let restored = ExperimentStore(directory: directory)
         let record = try XCTUnwrap(restored.record(for: "P005"))
