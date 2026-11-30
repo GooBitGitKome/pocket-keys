@@ -90,10 +90,10 @@ import Combine
         if experimentTextMode {
             experimentEventHandler?("pointer_click", "pointer", nil, ["button": button])
         }
+        guard ["left", "right", "middle"].contains(button) else { return }
+        guard pendingPointer.count < 32 else { notice = SendFailure.queueFull.localizedDescription; return }
+        pendingPointer.append(("click:" + button, 0, 0))
         flushPointerNow()
-        session.enqueue(.pointerClick(button)) { [weak self] result in
-            if case .failure(let error) = result { self?.notice = error.localizedDescription }
-        }
     }
     private func queuePointer(_ action: String, _ dx: Int, _ dy: Int) {
         guard session.studyInputContext == nil, !experimentInputBlocked, session.supportsTrackpad, session.connectionState == .connected,
@@ -102,7 +102,7 @@ import Combine
             let previous = pendingPointer.removeLast()
             pendingPointer.append((action, min(10000, max(-10000, previous.x + dx)),
                                    min(10000, max(-10000, previous.y + dy))))
-        } else if pendingPointer.count < 2 {
+        } else if pendingPointer.count < 32 {
             pendingPointer.append((action, min(10000, max(-10000, dx)), min(10000, max(-10000, dy))))
         }
         schedulePointerFlush()
@@ -125,7 +125,12 @@ import Combine
         let dy = min(2000, max(-2000, item.y))
         item.x -= dx; item.y -= dy
         if item.x != 0 || item.y != 0 { pendingPointer.insert(item, at: 0) }
-        let message = item.action == "move" ? OutgoingMessage.pointerMove(dx, dy) : .pointerScroll(dx, dy)
+        let message: OutgoingMessage
+        if item.action.hasPrefix("click:") {
+            message = .pointerClick(String(item.action.dropFirst(6)))
+        } else {
+            message = item.action == "move" ? .pointerMove(dx, dy) : .pointerScroll(dx, dy)
+        }
         pointerInFlight = true
         session.enqueue(message) { [weak self] result in
             guard let self else { return }

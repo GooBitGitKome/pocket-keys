@@ -150,6 +150,42 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(transport.sent.count, 2)
     }
 
+    @MainActor func testEmptyEditorKeyTimeoutFailsQueuedKey() async {
+        let transport = FakeTransport(); let clock = FakeScheduler()
+        let session = SessionManager(transport: transport, scheduler: clock, logger: RecordingLogger())
+        let model = KeyboardModel(session: session, shortcuts: store(), history: history(), logger: RecordingLogger())
+        session.start()
+        model.sendEmptyEditorKey(.backspace)
+        model.sendEmptyEditorKey(.enter)
+        clock.fire(); clock.fire(); clock.fire()
+        XCTAssertEqual(model.pendingShortcutCount, 0)
+        XCTAssertEqual(transport.sent.map(\.payload.command), [.backspace, .backspace, .backspace])
+        XCTAssertNotNil(model.notice)
+    }
+
+    @MainActor func testPendingPointerMovementPrecedesClick() async throws {
+        let transport = FakeTransport()
+        let session = SessionManager(transport: transport, scheduler: FakeScheduler(), logger: RecordingLogger())
+        let model = KeyboardModel(session: session, shortcuts: store(), history: history(), logger: RecordingLogger())
+        session.start()
+        transport.onPeerVersion?(PeerVersionInfo(protocolVersion: 2, specificationVersion: "2.7",
+            applicationVersion: "0.1.0", buildNumber: nil, platform: "macOS", capabilities: ["trackpad"]))
+        model.movePointer(10, 0)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(transport.sent.count, 1)
+        model.movePointer(5, 0)
+        model.clickPointer("left")
+        XCTAssertEqual(transport.sent.count, 1)
+        transport.ack(transport.sent[0].id)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(transport.sent[1].payload.action, "move")
+        transport.ack(transport.sent[1].id)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(transport.sent.count, 3)
+        XCTAssertEqual(transport.sent[2].payload.action, "click")
+    }
+
     @MainActor func testShortcutPendingAndTimeoutNotice() async {
         let transport = FakeTransport(); let clock = FakeScheduler()
         let session = SessionManager(transport: transport, scheduler: clock, logger: RecordingLogger())
