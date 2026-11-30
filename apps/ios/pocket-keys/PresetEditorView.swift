@@ -3,6 +3,7 @@ import SwiftUI
 struct PresetSettingsView: View {
     @ObservedObject var model: KeyboardModel
     @AppStorage("largeShortcutButtons") private var largeShortcutButtons = false
+    @AppStorage("shortcutVerticalPosition") private var shortcutVerticalPosition = 0.0
     @AppStorage("clearTextGestureEnabled") private var clearTextGestureEnabled = true
     @AppStorage("showTrackpadPage") private var showTrackpadPage = true
     @AppStorage("defaultStartPage") private var defaultStartPage = 2
@@ -36,7 +37,12 @@ struct PresetSettingsView: View {
                 }
                 Section(header: Text("操作と保存")) {
                     Toggle("ショートカットを大きく表示（2列）", isOn: $largeShortcutButtons)
-                    Toggle("トラックパッドページを表示", isOn: $showTrackpadPage)
+                    VStack(alignment: .leading) {
+                        Text("ショートカットの上下位置")
+                        Slider(value: $shortcutVerticalPosition, in: 0...1)
+                            .accessibilityLabel("ショートカットの上下位置")
+                    }
+                    Toggle("起動ページにトラックパッドを選択可能にする", isOn: $showTrackpadPage)
                     Picker("起動時のページ", selection: $defaultStartPage) {
                         if showTrackpadPage { Text("トラックパッド").tag(0) }
                         Text("よく使うテンプレート").tag(1)

@@ -247,6 +247,19 @@ import Combine
         uncertainMessage = nil
         _ = templates.markUsed(id: item.id)
     }
+    func sendEmptyEditorKey(_ command: InputCommand) {
+        guard text.isEmpty, command == .backspace || command == .enter,
+              session.connectionState == .connected, session.studyInputContext == nil,
+              !isTextSending, !experimentInputBlocked else { return }
+        let message = OutgoingMessage.command(command)
+        notice = nil
+        pendingShortcutCount += 1
+        session.enqueue(message) { [weak self] result in
+            guard let self else { return }
+            self.pendingShortcutCount = max(0, self.pendingShortcutCount - 1)
+            if case .failure(let error) = result { self.notice = error.localizedDescription }
+        }
+    }
     func press(_ shortcut: Shortcut, presetID: UUID, additionalModifiers: [KeyModifier] = []) {
         guard session.studyInputContext == nil, !isTextSending, !experimentInputBlocked else { return }
         var message: OutgoingMessage?

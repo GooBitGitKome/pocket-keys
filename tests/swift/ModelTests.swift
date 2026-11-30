@@ -125,6 +125,31 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(model.text, ""); XCTAssertFalse(model.isTextSending)
         XCTAssertEqual(history.items.map(\.text), ["日本語👋"])
     }
+    @MainActor func testEmptyEditorKeysUseOrderedShortcutQueueAndRespectRestrictions() async {
+        let transport = FakeTransport()
+        let session = SessionManager(transport: transport, scheduler: FakeScheduler(), logger: RecordingLogger())
+        let history = history()
+        let model = KeyboardModel(session: session, shortcuts: store(), history: history, logger: RecordingLogger())
+        model.sendEmptyEditorKey(.backspace)
+        XCTAssertTrue(transport.sent.isEmpty)
+        session.start()
+        model.sendEmptyEditorKey(.backspace)
+        model.sendEmptyEditorKey(.enter)
+        XCTAssertEqual(transport.sent.map(\.payload.command), [.backspace])
+        XCTAssertEqual(model.pendingShortcutCount, 2)
+        transport.ack(transport.sent[0].id)
+        XCTAssertEqual(transport.sent.map(\.payload.command), [.backspace, .enter])
+        transport.ack(transport.sent[1].id)
+        XCTAssertEqual(model.pendingShortcutCount, 0)
+        XCTAssertTrue(history.items.isEmpty)
+        model.text = "draft"
+        model.sendEmptyEditorKey(.enter)
+        model.text = ""
+        model.experimentInputBlocked = true
+        model.sendEmptyEditorKey(.backspace)
+        XCTAssertEqual(transport.sent.count, 2)
+    }
+
     @MainActor func testShortcutPendingAndTimeoutNotice() async {
         let transport = FakeTransport(); let clock = FakeScheduler()
         let session = SessionManager(transport: transport, scheduler: clock, logger: RecordingLogger())
@@ -493,6 +518,7 @@ final class ModelTests: XCTestCase {
         preferences.set(true, forKey: "largeShortcutButtons")
         preferences.set(false, forKey: "showTrackpadPage")
         preferences.set(1, forKey: "defaultStartPage")
+        preferences.set(0.75, forKey: "shortcutVerticalPosition")
 
         let exported = ConfigurationBackup.export(model: model, preferences: preferences)
         XCTAssertTrue(exported.isValid)
@@ -514,6 +540,12 @@ final class ModelTests: XCTestCase {
 
         let decoded = try ConfigurationBackup.decode(from: jsonData)
         XCTAssertTrue(decoded.apply(to: targetModel, preferences: targetPreferences))
+        XCTAssertEqual(targetPreferences.double(forKey: "shortcutVerticalPosition"), 0.75)
+        var legacyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: jsonData) as? [String: Any])
+        legacyJSON.removeValue(forKey: "shortcutVerticalPosition")
+        let legacy = try ConfigurationBackup.decode(from: JSONSerialization.data(withJSONObject: legacyJSON))
+        XCTAssertTrue(legacy.apply(to: targetModel, preferences: targetPreferences))
+        XCTAssertEqual(targetPreferences.double(forKey: "shortcutVerticalPosition"), 0)
         XCTAssertEqual(targetShortcuts.presets.map(\.name), shortcuts.presets.map(\.name))
         XCTAssertEqual(targetTemplates.items.map(\.title), templates.items.map(\.title))
         XCTAssertTrue(targetTemplates.keepsOrder)

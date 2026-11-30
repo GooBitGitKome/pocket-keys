@@ -4,6 +4,7 @@ import SwiftUI
     @StateObject private var model = KeyboardModel(session: SessionManager(transport: BLETransport()), draftStore: DraftStore())
     @State private var showSettings = false
     @State private var showPagePicker = false
+    @State private var scrollMode = false
     @State private var hasConfiguredInitialView = false
     @State private var selectedPage = 2
     @State private var latchedModifiers: Set<KeyModifier> = []
@@ -26,6 +27,7 @@ import SwiftUI
     @AccessibilityFocusState private var editorAccessibilityFocused: Bool
     @Environment(\.sizeCategory) private var sizeCategory
     @AppStorage("largeShortcutButtons") private var largeShortcutButtons = false
+    @AppStorage("shortcutVerticalPosition") private var shortcutVerticalPosition = 0.0
     @AppStorage("clearTextGestureEnabled") private var clearTextGestureEnabled = true
     @AppStorage("showTrackpadPage") private var showTrackpadPage = true
     @AppStorage("defaultStartPage") private var defaultStartPage = 2
@@ -49,13 +51,10 @@ import SwiftUI
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 header
-                if selectedPage == 0 && showTrackpadPage {
+                if selectedPage == 0 {
                     trackpadPage
                 } else {
                     TabView(selection: $selectedPage) {
-                        if showTrackpadPage {
-                            trackpadPage.tag(0)
-                        }
                         templatePage.tag(1)
                         inputPage.tag(2)
                         ForEach(Array(model.shortcuts.presets.enumerated()), id: \.element.id) { index, preset in
@@ -106,7 +105,7 @@ import SwiftUI
             .background(PocketAppearance.canvas)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    pageControls(maxOffset: geometry.size.height / 3)
+                    if selectedPage != 0 { pageControls(maxOffset: geometry.size.height / 3) }
                     if selectedPage == 2 { sendControls }
                 }
             }
@@ -139,15 +138,8 @@ import SwiftUI
                 showTextPage()
             }
         }
-        .onChange(of: showTrackpadPage) { visible in
-            if !visible && selectedPage == 0 {
-                selectedPage = 2
-            }
-            if !visible && defaultStartPage == 0 {
-                defaultStartPage = 2
-            }
-        }
         .onChange(of: selectedPage) { page in
+            if page != 0 { scrollMode = false }
             if model.experimentTextMode {
                 model.experimentEventHandler?("navigation", "page", nil, ["page_index": String(page)])
             }
@@ -208,6 +200,8 @@ import SwiftUI
                     .disabled(!model.canRedoText).accessibilityLabel("入力欄をやり直す")
                 Button { showTextPage() } label: { Image(systemName: "text.cursor").font(.system(size: 22)).frame(width: 44, height: 48) }
                     .accessibilityLabel("テキスト入力へ移動")
+                Button { selectedPage = 0 } label: { Image(systemName: "cursorarrow.motionlines").font(.system(size: 22)).frame(width: 44, height: 48) }
+                    .accessibilityLabel("トラックパッドを開く")
                 Button { showSettings = true } label: {
                     Image(systemName: "gearshape").font(.system(size: 22)).frame(width: 48, height: 48)
                 }.accessibilityLabel("設定").disabled(model.experimentTextMode || model.experimentInputBlocked)
@@ -265,7 +259,8 @@ import SwiftUI
     private var editorView: some View {
         ZStack(alignment: .topLeading) {
             SelectionTextView(text: $model.text, selectedRange: $selectedRange, selectionHead: $selectionHead,
-                              isFocused: Binding(get: { inputFocused }, set: { inputFocused = $0 }))
+                              isFocused: Binding(get: { inputFocused }, set: { inputFocused = $0 }),
+                              onEmptyKey: { model.sendEmptyEditorKey($0) })
                 .frame(height: editorHeight).padding(4).disabled(model.isTextSending || model.experimentInputBlocked)
                 .accessibilityLabel("PCへ送信する文章").accessibilityFocused($editorAccessibilityFocused)
             if model.text.isEmpty {
@@ -379,9 +374,11 @@ import SwiftUI
             TrackpadTouchSurface(
                 enabled: model.session.connectionState == .connected && model.session.supportsTrackpad && !model.isTextSending && !model.experimentInputBlocked,
                 sensitivity: trackpadSensitivity,
+                scrollMode: scrollMode,
                 onMove: { model.movePointer($0, $1) },
                 onScroll: { model.scrollPointer($0, $1) },
-                onClick: { model.clickPointer($0) }
+                onClick: { model.clickPointer($0) },
+                onExitScrollMode: { scrollMode = false }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .frame(minHeight: 160)
@@ -392,6 +389,13 @@ import SwiftUI
             .accessibilityLabel("トラックパッド操作面")
             .accessibilityHint("一本指でカーソル移動、タップで左クリック、二本指でスクロール、二本指タップで右クリック")
             .disabled(model.session.connectionState != .connected || !model.session.supportsTrackpad || model.isTextSending || model.experimentInputBlocked)
+
+            Button { scrollMode.toggle() } label: {
+                Label(scrollMode ? "スクロール中（タップで終了）" : "スクロールモード", systemImage: "arrow.up.and.down")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(PocketButtonStyle(selected: scrollMode))
+            .accessibilityValue(scrollMode ? "オン" : "オフ")
 
             HStack(spacing: 10) {
                 Button { model.clickPointer("left") } label: {
@@ -429,8 +433,8 @@ import SwiftUI
             }
             HStack {
                 Spacer()
-                Button { selectedPage = 1 } label: {
-                    Label("次へ: テンプレート", systemImage: "chevron.right")
+                Button { showTextPage() } label: {
+                    Label("テキスト入力へ戻る", systemImage: "text.cursor")
                 }
                 .buttonStyle(PocketButtonStyle())
             }
@@ -456,6 +460,12 @@ import SwiftUI
                             .font(.caption).foregroundColor(PocketAppearance.secondary)
                             .accessibilityAddTraits(.updatesFrequently)
                     }
+                    let cellHeight = shortcutCellHeight(availableHeight: geometry.size.height, hasNotice: showsOfficeNotice(for: preset))
+                    let rows = usesLargeShortcutLayout ? 8 : 4
+                    let gridHeight = CGFloat(rows) * cellHeight + CGFloat(rows - 1) * 8
+                    let reserved: CGFloat = 22 + 30 + 12 + 42 + 32 + (showsOfficeNotice(for: preset) ? 28 : 0)
+                    let spare = max(0, geometry.size.height - reserved - gridHeight)
+                    Color.clear.frame(height: spare * min(1, max(0, shortcutVerticalPosition)))
                     shortcutGrid(preset, cellHeight: shortcutCellHeight(availableHeight: geometry.size.height, hasNotice: showsOfficeNotice(for: preset)))
                     Spacer(minLength: 12)
                     modifierToggles
@@ -473,7 +483,7 @@ import SwiftUI
         // Reserve the title, three VStack gaps, minimum spacer, toggles, grid row gaps,
         // outer padding, and the optional Office notice before sizing the four rows.
         let reservedHeight: CGFloat = 22 + 30 + 12 + 42 + 24 + 32 + (hasNotice ? 28 : 0)
-        return usesLargeShortcutLayout ? 80 : max(44, (availableHeight - reservedHeight) / 4)
+        return (usesLargeShortcutLayout ? 80 : max(44, (availableHeight - reservedHeight) / 4)) / 2
     }
 
     private var modifierToggles: some View {
@@ -607,8 +617,7 @@ import SwiftUI
     }
 
     private var pageDestinations: [PageDestination] {
-        (showTrackpadPage ? [PageDestination(index: 0, title: "トラックパッド")] : [])
-        + [PageDestination(index: 1, title: "よく使うテンプレート"),
+        [PageDestination(index: 1, title: "よく使うテンプレート"),
            PageDestination(index: 2, title: "テキスト入力")]
         + model.shortcuts.presets.enumerated().map { offset, preset in
             PageDestination(index: offset + 3, title: preset.name)
@@ -682,7 +691,7 @@ import SwiftUI
     }
 
     private func pageTransitionButton(delta: Int, label: String, symbol: String) -> some View {
-        let minPage = showTrackpadPage ? 0 : 1
+        let minPage = 1
         let maxPage = model.shortcuts.presets.count + 2
         let destination = selectedPage + delta
         return Button {
@@ -795,10 +804,14 @@ private struct SelectionTextView: UIViewRepresentable {
     @Binding var selectedRange: NSRange
     @Binding var selectionHead: Int
     @Binding var isFocused: Bool
+    let onEmptyKey: (InputCommand) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = EmptyAwareTextView()
+        view.onEmptyDelete = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onEmptyKey(.backspace)
+        }
         view.delegate = context.coordinator
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
@@ -831,6 +844,13 @@ private struct SelectionTextView: UIViewRepresentable {
         var parent: SelectionTextView
         var isSettingSelection = false
         init(_ parent: SelectionTextView) { self.parent = parent }
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            if text == "\n", textView.text.isEmpty, textView.markedTextRange == nil {
+                parent.onEmptyKey(.enter)
+                return false
+            }
+            return true
+        }
         func textViewDidChange(_ textView: UITextView) { parent.text = textView.text }
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard !isSettingSelection else { return }
@@ -845,12 +865,26 @@ private struct SelectionTextView: UIViewRepresentable {
     }
 }
 
+private final class EmptyAwareTextView: UITextView {
+    var onEmptyDelete: (() -> Void)?
+
+    override func deleteBackward() {
+        if text.isEmpty && markedTextRange == nil {
+            onEmptyDelete?()
+        } else {
+            super.deleteBackward()
+        }
+    }
+}
+
 private struct TrackpadTouchSurface: UIViewRepresentable {
     let enabled: Bool
     let sensitivity: Double
+    let scrollMode: Bool
     let onMove: (Int, Int) -> Void
     let onScroll: (Int, Int) -> Void
     let onClick: (String) -> Void
+    let onExitScrollMode: () -> Void
 
     func makeUIView(context: Context) -> TrackpadTouchView {
         let view = TrackpadTouchView()
@@ -862,18 +896,24 @@ private struct TrackpadTouchSurface: UIViewRepresentable {
     func updateUIView(_ view: TrackpadTouchView, context: Context) {
         view.enabled = enabled
         view.sensitivity = sensitivity
+        view.scrollMode = scrollMode
         view.onMove = onMove
         view.onScroll = onScroll
         view.onClick = onClick
+        view.onExitScrollMode = onExitScrollMode
     }
 }
 
 private final class TrackpadTouchView: UIView {
     var enabled = false
     var sensitivity = 1.5
+    var scrollMode = false
     var onMove: ((Int, Int) -> Void)?
     var onScroll: ((Int, Int) -> Void)?
     var onClick: ((String) -> Void)?
+    var onExitScrollMode: (() -> Void)?
+    private var remainderX = 0.0
+    private var remainderY = 0.0
     private var pan: UIPanGestureRecognizer!
     private var oneFingerTap: UITapGestureRecognizer!
     private var twoFingerTap: UITapGestureRecognizer!
@@ -923,23 +963,31 @@ private final class TrackpadTouchView: UIView {
         guard enabled else { return }
         if gesture.state == .began {
             activeFingers = gesture.numberOfTouches
+            remainderX = 0; remainderY = 0
         } else if gesture.state == .changed {
             let delta = gesture.translation(in: self)
             gesture.setTranslation(.zero, in: self)
             activeFingers = max(activeFingers, gesture.numberOfTouches)
-            if gesture.numberOfTouches >= 2 {
+            if scrollMode || gesture.numberOfTouches >= 2 {
                 let dx = Int(delta.x.rounded())
                 let dy = Int((-delta.y).rounded())
                 if dx != 0 || dy != 0 { onScroll?(dx, dy) }
             } else {
-                let dx = Int((delta.x * sensitivity).rounded())
-                let dy = Int((delta.y * sensitivity).rounded())
+                remainderX += delta.x * sensitivity
+                remainderY += delta.y * sensitivity
+                let dx = Int(remainderX.rounded(.towardZero))
+                let dy = Int(remainderY.rounded(.towardZero))
+                remainderX -= Double(dx); remainderY -= Double(dy)
                 if dx != 0 || dy != 0 { onMove?(dx, dy) }
             }
         }
     }
 
-    @objc private func handleOneFingerTap() { if enabled { onClick?("left") } }
+    @objc private func handleOneFingerTap() {
+        guard enabled else { return }
+        if scrollMode { scrollMode = false; onExitScrollMode?() }
+        else { onClick?("left") }
+    }
     @objc private func handleTwoFingerTap() { if enabled { onClick?("right") } }
 
 }
