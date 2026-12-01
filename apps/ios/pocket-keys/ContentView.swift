@@ -200,10 +200,6 @@ import SwiftUI
                     .disabled(!model.canUndoText).accessibilityLabel("入力欄を元に戻す")
                 Button { model.redoText() } label: { Image(systemName: "arrow.uturn.forward").font(.system(size: 22)).frame(width: 44, height: 48) }
                     .disabled(!model.canRedoText).accessibilityLabel("入力欄をやり直す")
-                Button { showTextPage() } label: { Image(systemName: "text.cursor").font(.system(size: 22)).frame(width: 44, height: 48) }
-                    .accessibilityLabel("テキスト入力へ移動")
-                Button { selectedPage = 0 } label: { Image(systemName: "cursorarrow.motionlines").font(.system(size: 22)).frame(width: 44, height: 48) }
-                    .accessibilityLabel("トラックパッドを開く")
                 Button { showSettings = true } label: {
                     Image(systemName: "gearshape").font(.system(size: 22)).frame(width: 48, height: 48)
                 }.accessibilityLabel("設定").disabled(model.experimentTextMode || model.experimentInputBlocked)
@@ -255,7 +251,7 @@ import SwiftUI
     private var editorHeight: CGFloat {
         let lines = model.text.split(separator: "\n", omittingEmptySubsequences: false)
             .reduce(0) { $0 + max(1, ($1.count + 24) / 25) }
-        return min(460, max(200, CGFloat(lines) * 25 + 24))
+        return min(460, max(250, CGFloat(lines) * 25 + 24))
     }
 
     private var editorView: some View {
@@ -581,9 +577,13 @@ import SwiftUI
 
     private func pageControls(maxOffset: CGFloat) -> some View {
         HStack(spacing: 8) {
+            Button { showTextPage() } label: { Image(systemName: "text.cursor").frame(width: 40, height: 48) }
+                .buttonStyle(PocketButtonStyle(padding: 0)).accessibilityLabel("テキスト入力へ移動")
             reachabilityHandle(maxOffset: maxOffset)
             pageIndicator.frame(maxWidth: .infinity)
             reachabilityHandle(maxOffset: maxOffset)
+            Button { selectedPage = 0 } label: { Image(systemName: "cursorarrow.motionlines").frame(width: 40, height: 48) }
+                .buttonStyle(PocketButtonStyle(padding: 0)).accessibilityLabel("トラックパッドを開く")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 4)
@@ -699,7 +699,7 @@ import SwiftUI
                 sendButton
                 pageTransitionButton(delta: 1, label: "次のページ", symbol: "chevron.right")
             }
-            if !model.canSend && !model.isTextSending {
+            if !model.canSend && !model.isTextSending && sendUnavailableReason != "PCに接続すると送信できます。" {
                 Text(sendUnavailableReason).font(.caption).foregroundColor(PocketAppearance.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

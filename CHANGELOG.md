@@ -57,6 +57,8 @@ Current source metadata declares app version `0.1.0`, specification `2.7`, proto
 
 ### Changed
 
+- Enlarge the text editor, remove the disconnected send hint, and move text and trackpad navigation to the outer ends of the bottom page controls.
+
 - Add on-page shortcut position controls and design the normal four-column layout to fit the screen; retain scrolling for larger text and two-column layouts when required. Physical layout verification remains pending.
 
 - Route trackpad access through a header control and provide one-finger scroll mode; surface tapping exits scroll mode without clicking. Preserve small pointer movement fractions. Halve shortcut cell heights and add a shared saved vertical position; forward empty-editor delete and return as PC key actions. Physical device accessibility and pointer performance verification remain pending.
