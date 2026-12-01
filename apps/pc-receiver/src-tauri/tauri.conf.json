@@ -13,6 +13,7 @@
     "windows": [{ "label": "main", "title": "PocketKeys Receiver", "width": 600, "height": 650, "visible": false, "center": true, "resizable": false, "maximizable": false }],
     "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" }
   },
+  "plugins": { "updater": { "pubkey": "" } },
   "bundle": {
     "active": true,
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],

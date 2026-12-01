@@ -364,18 +364,31 @@ import SwiftUI
         .accessibilityHint("上下にスクロールできます。左へスワイプするとテキスト入力ページへ移動します")
     }
 
+    private var trackpadReceiverCompatible: Bool {
+        model.session.supportsTrackpad
+            && model.session.receiverVersion?.capabilities?.contains("trackpad_unacked_v1") == true
+    }
+
     private var trackpadPage: some View {
         VStack(spacing: 10) {
             Text("トラックパッド").font(.headline).accessibilityAddTraits(.isHeader)
-            if model.session.connectionState != .connected || !model.session.supportsTrackpad {
-                Text(model.session.connectionState == .connected
-                     ? "トラックパッド対応PC受信アプリが必要です"
-                     : "PC受信アプリに接続すると操作できます")
+            if model.session.connectionState != .connected {
+                Text("PC受信アプリに接続すると操作できます")
                     .font(.subheadline).foregroundColor(PocketAppearance.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 42)
+            } else if model.session.receiverVersion == nil {
+                Text("PC受信アプリの対応状況を確認しています")
+                    .font(.subheadline).foregroundColor(PocketAppearance.secondary)
+            } else if !trackpadReceiverCompatible {
+                VStack(spacing: 8) {
+                    Text("トラックパッドを使うにはPC受信アプリを更新してください")
+                        .font(.subheadline).foregroundColor(PocketAppearance.secondary)
+                    Link("ダウンロードページを開く",
+                         destination: URL(string: "https://github.com/GooBitGitKome/pocket-keys/releases")!)
+                        .buttonStyle(PocketButtonStyle())
+                }
             }
             TrackpadTouchSurface(
-                enabled: model.session.connectionState == .connected && model.session.supportsTrackpad && !model.isTextSending && !model.experimentInputBlocked,
+                enabled: model.session.connectionState == .connected && trackpadReceiverCompatible && !model.isTextSending && !model.experimentInputBlocked,
                 sensitivity: trackpadSensitivity,
                 scrollMode: scrollMode,
                 onMove: { model.movePointer($0, $1) },
@@ -391,7 +404,7 @@ import SwiftUI
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("トラックパッド操作面")
             .accessibilityHint("一本指でカーソル移動、タップで左クリック、二本指でスクロール、二本指タップで右クリック")
-            .disabled(model.session.connectionState != .connected || !model.session.supportsTrackpad || model.isTextSending || model.experimentInputBlocked)
+            .disabled(model.session.connectionState != .connected || !trackpadReceiverCompatible || model.isTextSending || model.experimentInputBlocked)
 
             HStack(spacing: 10) {
                 Button { scrollMode = false; model.toggleDrag() } label: {
@@ -407,6 +420,7 @@ import SwiftUI
                 }
                 .buttonStyle(PocketButtonStyle(selected: scrollMode))
                 .accessibilityValue(scrollMode ? "オン" : "オフ")
+                .disabled(model.session.connectionState != .connected || !trackpadReceiverCompatible)
             }
 
             HStack(spacing: 10) {
@@ -415,13 +429,13 @@ import SwiftUI
                         .frame(maxWidth: .infinity, minHeight: 48)
                 }
                 .buttonStyle(PocketButtonStyle())
-                .disabled(!model.session.supportsTrackpad || model.session.connectionState != .connected || model.isTextSending || model.experimentInputBlocked)
+                .disabled(!trackpadReceiverCompatible || model.session.connectionState != .connected || model.isTextSending || model.experimentInputBlocked)
                 Button { model.clickPointer("right") } label: {
                     Label("右クリック", systemImage: "hand.point.up.left")
                         .frame(maxWidth: .infinity, minHeight: 48)
                 }
                 .buttonStyle(PocketButtonStyle())
-                .disabled(!model.session.supportsTrackpad || model.session.connectionState != .connected || model.isTextSending || model.experimentInputBlocked)
+                .disabled(!trackpadReceiverCompatible || model.session.connectionState != .connected || model.isTextSending || model.experimentInputBlocked)
             }
             HStack(spacing: 10) {
                 Button { model.scrollPointer(0, 120) } label: {
@@ -429,13 +443,13 @@ import SwiftUI
                         .frame(maxWidth: .infinity, minHeight: 42)
                 }
                 .buttonStyle(PocketButtonStyle())
-                .disabled(!model.session.supportsTrackpad || model.session.connectionState != .connected || model.isTextSending || model.experimentInputBlocked)
+                .disabled(!trackpadReceiverCompatible || model.session.connectionState != .connected || model.isTextSending || model.experimentInputBlocked)
                 Button { model.scrollPointer(0, -120) } label: {
                     Label("下へスクロール", systemImage: "arrow.down")
                         .frame(maxWidth: .infinity, minHeight: 42)
                 }
                 .buttonStyle(PocketButtonStyle())
-                .disabled(!model.session.supportsTrackpad || model.session.connectionState != .connected || model.isTextSending || model.experimentInputBlocked)
+                .disabled(!trackpadReceiverCompatible || model.session.connectionState != .connected || model.isTextSending || model.experimentInputBlocked)
             }
             HStack(spacing: 12) {
                 Text("カーソル速度").font(.caption)
