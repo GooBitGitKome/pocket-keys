@@ -1077,8 +1077,42 @@ async fn receiver_loop(app: tauri::AppHandle, shared: Arc<Shared>) {
     app.exit(0);
 }
 
+#[tauri::command]
+async fn receiver_update(app: tauri::AppHandle, install_version: Option<String>) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri_plugin_updater::UpdaterExt;
+        let key = option_env!("POCKETKEYS_UPDATE_PUBLIC_KEY")
+            .filter(|key| !key.is_empty())
+            .ok_or("このビルドには更新用の公開鍵が設定されていません")?;
+        let endpoint = "https://github.com/GooBitGitKome/pocket-keys/releases/latest/download/latest.json"
+            .parse().map_err(|_| "更新先の設定が正しくありません")?;
+        let updater = app.updater_builder().pubkey(key)
+            .endpoints(vec![endpoint]).and_then(|builder| builder.build())
+            .map_err(|error| error.to_string())?;
+        let update = updater.check().await.map_err(|error| error.to_string())?;
+        let Some(update) = update else { return Ok(None) };
+        if let Some(version) = install_version {
+            if version != update.version {
+                return Err("更新対象のバージョンが変わりました。もう一度確認してください".into());
+            }
+            update.download_and_install(|_, _| {}, || {}).await.map_err(|error| error.to_string())?;
+            app.restart();
+        }
+        Ok(Some(update.version))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, install_version);
+        Err("アプリ内更新はMac版で利用できます".into())
+    }
+}
+
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_menu(app)
         }))
@@ -1120,7 +1154,8 @@ fn main() {
             cancel_auto_hide,
             set_auto_reconnect,
             hide_menu,
-            request_quit
+            request_quit,
+            receiver_update
         ])
         .setup(|app| {
             let state = app.state::<Arc<Shared>>();

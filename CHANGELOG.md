@@ -61,6 +61,7 @@ Current source metadata declares app version `0.1.0`, specification `2.7`, proto
 
 - Reduce the text-entry heading and connection-status text sizes, align the top controls to the right, and size them to 44-point touch targets.
 
+- Show a Receiver update prompt and download link on the iPhone trackpad screen when connected to an incompatible Receiver.
 - Reduce trackpad movement and scroll latency with compatible Receivers by skipping per-operation acknowledgments and retries. Clicks retain acknowledgment and ordering, and older Receivers keep the acknowledged path.
 - Enlarge the text editor, remove the disconnected send hint, and move text and trackpad navigation to the outer ends of the bottom page controls.
 

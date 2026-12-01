@@ -29,6 +29,24 @@ function App() {
   const [settings, setSettings] = useState(false);
   const [error, setError] = useState("");
   const [macPermissions, setMacPermissions] = useState<MacPermissions | null>(null);
+  const [updateVersion, setUpdateVersion] = useState<string | null>(null);
+  const [updateStatus, setUpdateStatus] = useState("");
+  const [updateBusy, setUpdateBusy] = useState(false);
+  async function checkUpdate(installVersion: string | null = null) {
+    setUpdateBusy(true);
+    setUpdateStatus("");
+    try {
+      const version = await invoke<string | null>("receiver_update", { installVersion });
+      setUpdateVersion(version);
+      setUpdateStatus(version ? `バージョン ${version} を利用できます` : "最新版です");
+    } catch (cause) {
+      setUpdateVersion(null);
+      setUpdateStatus(String(cause));
+    } finally { setUpdateBusy(false); }
+  }
+  useEffect(() => {
+    if (macPermissions !== null) void checkUpdate();
+  }, [macPermissions !== null]);
   const update = (next: Snapshot) => setStatus(previous => next.revision >= previous.revision ? next : previous);
   async function refreshPermissions() {
     try { setMacPermissions(await invoke<MacPermissions | null>("get_mac_permissions")); }
@@ -100,6 +118,11 @@ function App() {
       <button onClick={() => invoke("hide_menu")}>閉じる</button>
     </div>
     <button className="secondary" aria-expanded={settings} onClick={() => { invoke("cancel_auto_hide"); setSettings(v => !v); }}>補助操作</button>
+    {macPermissions !== null && <section aria-label="アップデート">
+      <button disabled={updateBusy} onClick={() => void checkUpdate()}>アップデートを確認</button>
+      {updateVersion && <button disabled={updateBusy} onClick={() => void checkUpdate(updateVersion)}>更新して再起動</button>}
+      <p aria-live="polite">{updateBusy ? "アップデートを処理中です" : updateStatus}</p>
+    </section>}
     {settings && <section className="settings">
       <button onClick={() => action("set_auto_reconnect", { enabled: !status.autoReconnect })}>{status.autoReconnect ? "自動再接続を一時停止" : "自動再接続を再開"}</button>
       <button onClick={() => invoke("request_quit")}>アプリを終了</button>
