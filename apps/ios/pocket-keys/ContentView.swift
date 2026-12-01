@@ -408,21 +408,6 @@ import SwiftUI
                 .accessibilityValue(scrollMode ? "オン" : "オフ")
             }
 
-            if model.showsDropActions {
-                HStack(spacing: 6) {
-                    Button("コピー") { model.performDropAction(.copy) }
-                    Button("カット") { model.performDropAction(.cut) }
-                    Button("ペースト") { model.performDropAction(.paste) }
-                    Button("右クリック") {
-                        model.showsDropActions = false
-                        model.clickPointer("right")
-                    }
-                    Button("閉じる") { model.showsDropActions = false }
-                }
-                .font(.caption)
-                .buttonStyle(PocketButtonStyle(padding: 4))
-            }
-
             HStack(spacing: 10) {
                 Button { model.clickPointer("left") } label: {
                     Label("左クリック", systemImage: "hand.tap")
@@ -466,6 +451,55 @@ import SwiftUI
             }
         }
         .padding(16)
+        .sheet(isPresented: $model.showsDropActions) {
+            if #available(iOS 16.0, *) {
+                dropActionsDialog.presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            } else {
+                dropActionsDialog
+            }
+        }
+    }
+
+    private var dropActionsDialog: some View {
+        VStack(spacing: 10) {
+            Text("ドロップ後の操作")
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 4)
+
+            dropActionButton("コピー", systemImage: "doc.on.doc") {
+                model.performDropAction(.copy)
+            }
+            dropActionButton("カット", systemImage: "scissors") {
+                model.performDropAction(.cut)
+            }
+            dropActionButton("ペースト", systemImage: "doc.on.clipboard") {
+                model.performDropAction(.paste)
+            }
+            dropActionButton("右クリック", systemImage: "hand.point.up.left") {
+                model.showsDropActions = false
+                model.clickPointer("right")
+            }
+
+            Button { model.showsDropActions = false } label: {
+                Text("閉じる")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(PocketButtonStyle())
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(PocketAppearance.canvas)
+    }
+
+    private func dropActionButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.title3.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 48)
+        }
+        .buttonStyle(PocketButtonStyle(kind: .primary, padding: 6))
     }
 
     private func shortcutPage(_ preset: ShortcutPreset) -> some View {
