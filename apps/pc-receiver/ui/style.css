@@ -23,3 +23,5 @@ button:focus-visible { outline: 4px solid #db7a00; outline-offset: 3px; }
 .secondary, .settings button { margin-top: 24px; min-height: 64px; background: white; color: #17334a; font-size: 19px; }
 .settings button { margin-top: 0; }
 @media (max-width: 450px) { main { padding: 20px; } }
+
+.update-check:not(:disabled) { background: #5b347c; border-color: #492864; }
