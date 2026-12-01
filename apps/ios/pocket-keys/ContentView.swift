@@ -210,15 +210,16 @@ import SwiftUI
     }
 
     private var inputPage: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("テキスト入力・確認").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Text("\(model.text.count)文字").font(.caption).foregroundColor(PocketAppearance.secondary)
                 }
                 HStack(alignment: .top, spacing: 8) {
-                    editorView
+                    editorView(availableHeight: max(120, geometry.size.height - 150))
                     VStack(spacing: 8) {
                         Button { toggleShiftSelection() } label: {
                             VStack(spacing: 1) {
@@ -244,23 +245,27 @@ import SwiftUI
                 }
                 Text("右へスワイプすると、よく使うテンプレートを選べます。")
                     .font(.caption).foregroundColor(PocketAppearance.secondary)
-            }.padding(16)
+                }.padding(16)
+                .frame(minHeight: geometry.size.height, alignment: .top)
+            }
         }
         .accessibilityHint("右へスワイプするとテンプレートページへ移動します")
     }
 
-    private var editorHeight: CGFloat {
+    private func editorHeight(availableHeight: CGFloat) -> CGFloat {
         let lines = model.text.split(separator: "\n", omittingEmptySubsequences: false)
             .reduce(0) { $0 + max(1, ($1.count + 24) / 25) }
-        return min(460, max(250, CGFloat(lines) * 25 + 24))
+        let initialHeight = max(120, availableHeight)
+        let contentHeight = CGFloat(lines) * 25 + 24
+        return max(initialHeight, contentHeight)
     }
 
-    private var editorView: some View {
+    private func editorView(availableHeight: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
             SelectionTextView(text: $model.text, selectedRange: $selectedRange, selectionHead: $selectionHead,
                               isFocused: Binding(get: { inputFocused }, set: { inputFocused = $0 }),
                               onEmptyKey: { model.sendEmptyEditorKey($0) })
-                .frame(height: editorHeight).padding(4).disabled(model.isTextSending || model.experimentInputBlocked)
+                .frame(height: editorHeight(availableHeight: availableHeight)).padding(4).disabled(model.isTextSending || model.experimentInputBlocked)
                 .accessibilityLabel("PCへ送信する文章").accessibilityFocused($editorAccessibilityFocused)
             if model.text.isEmpty {
                 Text("ここに文章を入力してください\n音声入力も標準キーボードから使えます")
