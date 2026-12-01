@@ -17,6 +17,13 @@ final class ModelTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         return SentTextHistoryStore(fileURL: directory.appendingPathComponent("history.json"), logger: RecordingLogger())
     }
+    @MainActor private func waitForSentCount(_ count: Int, transport: FakeTransport) async throws {
+        for _ in 0..<100 {
+            if transport.sent.count >= count { return }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTFail("Timed out waiting for \(count) sent pointer actions; received \(transport.sent.count)")
+    }
     @MainActor func testPersistedDraftRestoresWithoutSendingAndClearsOnlyOnACK() async {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -186,17 +193,17 @@ final class ModelTests: XCTestCase {
         transport.onPeerVersion?(PeerVersionInfo(protocolVersion: 2, specificationVersion: "2.7",
             applicationVersion: "0.1.0", buildNumber: nil, platform: "macOS", capabilities: ["trackpad"]))
         model.movePointer(10, 0)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await waitForSentCount(1, transport: transport)
         XCTAssertEqual(transport.sent.count, 1)
         model.movePointer(5, 0)
         model.clickPointer("left")
         XCTAssertEqual(transport.sent.count, 1)
         transport.ack(transport.sent[0].id)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await waitForSentCount(2, transport: transport)
         XCTAssertEqual(transport.sent.count, 2)
         XCTAssertEqual(transport.sent[1].payload.action, "move")
         transport.ack(transport.sent[1].id)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await waitForSentCount(3, transport: transport)
         XCTAssertEqual(transport.sent.count, 3)
         XCTAssertEqual(transport.sent[2].payload.action, "click")
     }
