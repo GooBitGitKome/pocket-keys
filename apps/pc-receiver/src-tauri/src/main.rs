@@ -1111,7 +1111,10 @@ async fn receiver_update(app: tauri::AppHandle, install_version: Option<String>)
 fn main() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
-    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    let builder = match option_env!("POCKETKEYS_UPDATE_PUBLIC_KEY").filter(|key| !key.is_empty()) {
+        Some(key) => builder.plugin(tauri_plugin_updater::Builder::new().pubkey(key).build()),
+        None => builder,
+    };
     builder
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_menu(app)

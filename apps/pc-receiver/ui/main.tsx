@@ -23,6 +23,8 @@ type Snapshot = {
 };
 const initial: Snapshot = { revision: 0, state: "disconnected", detail: "準備中", lastConnectionError: null, autoReconnect: true, inputReady: false, autostart: false, peerPinned: false, canPinPeer: false, connectionTimings: [], inputTimings: [] };
 
+const isMac = navigator.platform.startsWith("Mac");
+
 function App() {
   const [status, setStatus] = useState<Snapshot>(initial);
   const [busy, setBusy] = useState(false);
@@ -32,21 +34,21 @@ function App() {
   const [updateVersion, setUpdateVersion] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState("");
   const [updateBusy, setUpdateBusy] = useState(false);
-  async function checkUpdate(installVersion: string | null = null) {
+  async function checkUpdate(installVersion: string | null = null, silent = false) {
     setUpdateBusy(true);
     setUpdateStatus("");
     try {
       const version = await invoke<string | null>("receiver_update", { installVersion });
       setUpdateVersion(version);
-      setUpdateStatus(version ? `バージョン ${version} を利用できます` : "最新版です");
+      setUpdateStatus(version ? `バージョン ${version} を利用できます` : silent ? "" : "最新版です");
     } catch (cause) {
       setUpdateVersion(null);
-      setUpdateStatus(String(cause));
+      setUpdateStatus(silent ? "" : String(cause));
     } finally { setUpdateBusy(false); }
   }
   useEffect(() => {
-    if (macPermissions !== null) void checkUpdate();
-  }, [macPermissions !== null]);
+    if (isMac) void checkUpdate(null, true);
+  }, []);
   const update = (next: Snapshot) => setStatus(previous => next.revision >= previous.revision ? next : previous);
   async function refreshPermissions() {
     try { setMacPermissions(await invoke<MacPermissions | null>("get_mac_permissions")); }
@@ -88,6 +90,11 @@ function App() {
   const bluetoothLabel = macPermissions?.bluetooth === "allowed" ? "許可済み" : macPermissions?.bluetooth === "notDetermined" ? "確認待ち" : macPermissions?.bluetooth === "denied" ? "許可されていません" : macPermissions?.bluetooth === "restricted" ? "このMacで制限されています" : "状態を確認できません";
   return <main>
     <header><h1>PocketKeys</h1><p>PC Receiver</p></header>
+    {isMac && updateVersion && <section aria-label="アップデート">
+      <p role="status">新版 {updateVersion} を利用できます</p>
+      <button className="update-check" disabled={updateBusy} onClick={() => void checkUpdate(updateVersion)}>更新して再起動</button>
+    </section>}
+    {isMac && !updateVersion && updateStatus && <p role="status">{updateStatus}</p>}
     {needsMacPermissions && <section className="permission-setup" aria-label="Macのアクセス設定">
       <h2>Macのアクセスを設定</h2>
       <p>iPhoneからの操作を受け取るには、次の2つを確認してください。</p>
@@ -118,12 +125,8 @@ function App() {
       <button onClick={() => invoke("hide_menu")}>閉じる</button>
     </div>
     <button className="secondary" aria-expanded={settings} onClick={() => { invoke("cancel_auto_hide"); setSettings(v => !v); }}>補助操作</button>
-    {macPermissions !== null && <section aria-label="アップデート">
-      <button disabled={updateBusy} onClick={() => void checkUpdate()}>アップデートを確認</button>
-      {updateVersion && <button disabled={updateBusy} onClick={() => void checkUpdate(updateVersion)}>更新して再起動</button>}
-      <p aria-live="polite">{updateBusy ? "アップデートを処理中です" : updateStatus}</p>
-    </section>}
     {settings && <section className="settings">
+      {isMac && <button disabled={updateBusy} onClick={() => void checkUpdate()}>{updateBusy ? "確認中…" : "アップデートを確認"}</button>}
       <button onClick={() => action("set_auto_reconnect", { enabled: !status.autoReconnect })}>{status.autoReconnect ? "自動再接続を一時停止" : "自動再接続を再開"}</button>
       <button onClick={() => invoke("request_quit")}>アプリを終了</button>
       <button disabled={busy} onClick={() => action("set_autostart", { enabled: !status.autostart })}>{status.autostart ? "ログイン時の自動起動を解除" : "ログイン時の自動起動を有効にする"}</button>
