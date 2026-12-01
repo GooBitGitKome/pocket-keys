@@ -57,6 +57,8 @@ Current source metadata declares app version `0.1.0`, specification `2.7`, proto
 
 ### Changed
 
+- Reduce the text-entry heading and connection-status text sizes and align the top controls to the right.
+
 - Enlarge the text editor, remove the disconnected send hint, and move text and trackpad navigation to the outer ends of the bottom page controls.
 
 - Add on-page shortcut position controls and design the normal four-column layout to fit the screen; retain scrolling for larger text and two-column layouts when required. Physical layout verification remains pending.

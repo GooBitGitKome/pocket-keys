@@ -193,9 +193,10 @@ import SwiftUI
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: statusSymbol).foregroundColor(statusColor).accessibilityHidden(true)
-                Text(model.connectionLabel).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                Text(model.connectionLabel).font(.caption.weight(.medium)).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
+                Spacer(minLength: 0)
                 Button { model.undoText() } label: { Image(systemName: "arrow.uturn.backward").font(.system(size: 22)).frame(width: 44, height: 48) }
                     .disabled(!model.canUndoText).accessibilityLabel("入力欄を元に戻す")
                 Button { model.redoText() } label: { Image(systemName: "arrow.uturn.forward").font(.system(size: 22)).frame(width: 44, height: 48) }
@@ -212,7 +213,7 @@ import SwiftUI
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("テキスト入力・確認").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text("テキスト入力・確認").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Text("\(model.text.count)文字").font(.caption).foregroundColor(PocketAppearance.secondary)
                 }
