@@ -57,6 +57,8 @@ Current source metadata declares app version `0.1.0`, specification `2.7`, proto
 
 ### Changed
 
+- Add on-page shortcut position controls and design the normal four-column layout to fit the screen; retain scrolling for larger text and two-column layouts when required. Physical layout verification remains pending.
+
 - Route trackpad access through a header control and provide one-finger scroll mode; surface tapping exits scroll mode without clicking. Preserve small pointer movement fractions. Halve shortcut cell heights and add a shared saved vertical position; forward empty-editor delete and return as PC key actions. Physical device accessibility and pointer performance verification remain pending.
 
 - Organize documentation entry points and document the Issue-to-acceptance development lifecycle, human/AI roles, and locations for requirements, design, and ADRs. Update Issue and PR templates to support acceptance verification before closing an Issue.

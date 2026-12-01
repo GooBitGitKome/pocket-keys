@@ -5,6 +5,7 @@ import SwiftUI
     @State private var showSettings = false
     @State private var showPagePicker = false
     @State private var scrollMode = false
+    @State private var adjustingShortcuts = false
     @State private var hasConfiguredInitialView = false
     @State private var selectedPage = 2
     @State private var latchedModifiers: Set<KeyModifier> = []
@@ -140,6 +141,7 @@ import SwiftUI
         }
         .onChange(of: selectedPage) { page in
             if page != 0 { scrollMode = false }
+            adjustingShortcuts = false
             if model.experimentTextMode {
                 model.experimentEventHandler?("navigation", "page", nil, ["page_index": String(page)])
             }
@@ -446,7 +448,23 @@ import SwiftUI
         GeometryReader { geometry in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(preset.name).font(.headline).accessibilityAddTraits(.isHeader)
+                    HStack {
+                        Text(preset.name).font(.headline).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button(adjustingShortcuts ? "完了" : "位置調整") { adjustingShortcuts.toggle() }
+                            .buttonStyle(PocketButtonStyle(padding: 4))
+                    }
+                    if adjustingShortcuts {
+                        HStack {
+                            Button { shortcutVerticalPosition = max(0, shortcutVerticalPosition - 0.1) } label: {
+                                Label("上へ", systemImage: "arrow.up")
+                            }
+                            Button { shortcutVerticalPosition = min(1, shortcutVerticalPosition + 0.1) } label: {
+                                Label("下へ", systemImage: "arrow.down")
+                            }
+                            Button("標準位置") { shortcutVerticalPosition = 0 }
+                        }.buttonStyle(PocketButtonStyle(padding: 4))
+                    }
                     if showsOfficeNotice(for: preset) {
                         Text("このページにはPC受信アプリ2.5.0以降が必要です")
                             .font(.caption).foregroundColor(PocketAppearance.secondary)
@@ -460,13 +478,14 @@ import SwiftUI
                             .font(.caption).foregroundColor(PocketAppearance.secondary)
                             .accessibilityAddTraits(.updatesFrequently)
                     }
-                    let cellHeight = shortcutCellHeight(availableHeight: geometry.size.height, hasNotice: showsOfficeNotice(for: preset))
+                    let noticeHeight: CGFloat = (showsOfficeNotice(for: preset) ? 28 : 0) + (model.session.connectionState != .connected ? 28 : 0) + (model.pendingShortcutCount > 0 ? 28 : 0) + (adjustingShortcuts ? 54 : 0)
+                    let cellHeight = shortcutCellHeight(availableHeight: geometry.size.height - noticeHeight, hasNotice: false)
                     let rows = usesLargeShortcutLayout ? 8 : 4
                     let gridHeight = CGFloat(rows) * cellHeight + CGFloat(rows - 1) * 8
-                    let reserved: CGFloat = 22 + 30 + 12 + 42 + 32 + (showsOfficeNotice(for: preset) ? 28 : 0)
+                    let reserved: CGFloat = 48 + 40 + 12 + 52 + 32 + noticeHeight
                     let spare = max(0, geometry.size.height - reserved - gridHeight)
                     Color.clear.frame(height: spare * min(1, max(0, shortcutVerticalPosition)))
-                    shortcutGrid(preset, cellHeight: shortcutCellHeight(availableHeight: geometry.size.height, hasNotice: showsOfficeNotice(for: preset)))
+                    shortcutGrid(preset, cellHeight: cellHeight)
                     Spacer(minLength: 12)
                     modifierToggles
                 }.padding(16)
