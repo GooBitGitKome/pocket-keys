@@ -262,8 +262,9 @@ import SwiftUI
         ZStack(alignment: .topLeading) {
             SelectionTextView(text: $model.text, selectedRange: $selectedRange, selectionHead: $selectionHead,
                               isFocused: Binding(get: { inputFocused }, set: { inputFocused = $0 }),
+                              isSending: model.isTextSending,
                               onEmptyKey: { model.sendEmptyEditorKey($0) })
-                .frame(height: editorHeight(availableHeight: availableHeight)).padding(4).disabled(model.isTextSending || model.experimentInputBlocked)
+                .frame(height: editorHeight(availableHeight: availableHeight)).padding(4).disabled(model.experimentInputBlocked)
                 .accessibilityLabel("PCへ送信する文章").accessibilityFocused($editorAccessibilityFocused)
             if model.text.isEmpty {
                 Text("ここに文章を入力してください\n音声入力も標準キーボードから使えます")
@@ -835,7 +836,7 @@ import SwiftUI
     }
 
     private var sendButton: some View {
-        Button { model.sendText(); inputFocused = true } label: {
+        Button { model.sendText() } label: {
             HStack {
                 if model.isTextSending { ProgressView().tint(PocketAppearance.onSelection) }
                 else { Image(systemName: "paperplane.fill") }
@@ -885,6 +886,7 @@ private struct SelectionTextView: UIViewRepresentable {
     @Binding var selectedRange: NSRange
     @Binding var selectionHead: Int
     @Binding var isFocused: Bool
+    let isSending: Bool
     let onEmptyKey: (InputCommand) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -926,6 +928,7 @@ private struct SelectionTextView: UIViewRepresentable {
         var isSettingSelection = false
         init(_ parent: SelectionTextView) { self.parent = parent }
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard !parent.isSending else { return false }
             if let command = EmptyEditorKeyDetector.replacementCommand(
                 currentText: textView.text, replacementText: text,
                 hasMarkedText: textView.markedTextRange != nil) {
