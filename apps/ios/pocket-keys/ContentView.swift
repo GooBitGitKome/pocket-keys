@@ -219,7 +219,7 @@ import SwiftUI
                     Text("\(model.text.count)文字").font(.caption).foregroundColor(PocketAppearance.secondary)
                 }
                 HStack(alignment: .top, spacing: 8) {
-                    editorView(availableHeight: max(120, geometry.size.height - 150))
+                    editorView(availableHeight: max(120, geometry.size.height - 110))
                     VStack(spacing: 8) {
                         Button { toggleShiftSelection() } label: {
                             VStack(spacing: 1) {
