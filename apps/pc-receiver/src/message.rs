@@ -252,6 +252,7 @@ pub fn decode(data: &[u8], token: [u8; 8]) -> Result<Message, DecodeError> {
                         .iter()
                         .all(|k| p[*k].as_i64().is_some_and(|n| (-2000..=2000).contains(&n)))
             }
+            Some("dragStart" | "dragEnd") => exact(p, &["action"]),
             Some("click") => {
                 exact(p, &["action", "button"])
                     && p["button"]

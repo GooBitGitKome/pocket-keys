@@ -10,6 +10,7 @@ use crate::{
 pub trait InputSink {
     /// Called only with a validated ordinary message. Return a legacy wire error code.
     fn execute(&mut self, message: &Message) -> Result<(), &'static str>;
+    fn disconnect(&mut self) {}
 }
 
 struct Completed {
@@ -44,6 +45,7 @@ impl<I: InputSink> Processor<I> {
         self.trackpad_enabled = enabled;
     }
     pub fn disconnect(&mut self) {
+        self.sink.disconnect();
         self.assembler.clear();
         self.trackpad_enabled = false;
         self.trackpad_unacked = false;

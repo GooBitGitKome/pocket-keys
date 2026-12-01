@@ -140,7 +140,7 @@ import SwiftUI
             }
         }
         .onChange(of: selectedPage) { page in
-            if page != 0 { scrollMode = false }
+            if page != 0 { scrollMode = false; model.endDrag() }
             adjustingShortcuts = false
             if model.experimentTextMode {
                 model.experimentEventHandler?("navigation", "page", nil, ["page_index": String(page)])
@@ -378,7 +378,7 @@ import SwiftUI
                 sensitivity: trackpadSensitivity,
                 scrollMode: scrollMode,
                 onMove: { model.movePointer($0, $1) },
-                onScroll: { model.scrollPointer($0, $1) },
+                onScroll: { if !model.dragging && !model.dragTransition { model.scrollPointer($0, $1) } },
                 onClick: { model.clickPointer($0) },
                 onExitScrollMode: { scrollMode = false }
             )
@@ -392,12 +392,36 @@ import SwiftUI
             .accessibilityHint("一本指でカーソル移動、タップで左クリック、二本指でスクロール、二本指タップで右クリック")
             .disabled(model.session.connectionState != .connected || !model.session.supportsTrackpad || model.isTextSending || model.experimentInputBlocked)
 
-            Button { scrollMode.toggle() } label: {
-                Label(scrollMode ? "スクロール中（タップで終了）" : "スクロールモード", systemImage: "arrow.up.and.down")
-                    .frame(maxWidth: .infinity, minHeight: 44)
+            HStack(spacing: 10) {
+                Button { scrollMode = false; model.toggleDrag() } label: {
+                    Label(model.dragging ? "ドロップ" : "ドラッグ", systemImage: "hand.draw")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(PocketButtonStyle(selected: model.dragging))
+                .disabled(!model.supportsDrag || model.dragTransition || model.session.connectionState != .connected)
+
+                Button { model.endDrag(); scrollMode.toggle() } label: {
+                    Label(scrollMode ? "スクロール中" : "スクロールモード", systemImage: "arrow.up.and.down")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(PocketButtonStyle(selected: scrollMode))
+                .accessibilityValue(scrollMode ? "オン" : "オフ")
             }
-            .buttonStyle(PocketButtonStyle(selected: scrollMode))
-            .accessibilityValue(scrollMode ? "オン" : "オフ")
+
+            if model.showsDropActions {
+                HStack(spacing: 6) {
+                    Button("コピー") { model.performDropAction(.copy) }
+                    Button("カット") { model.performDropAction(.cut) }
+                    Button("ペースト") { model.performDropAction(.paste) }
+                    Button("右クリック") {
+                        model.showsDropActions = false
+                        model.clickPointer("right")
+                    }
+                    Button("閉じる") { model.showsDropActions = false }
+                }
+                .font(.caption)
+                .buttonStyle(PocketButtonStyle(padding: 4))
+            }
 
             HStack(spacing: 10) {
                 Button { model.clickPointer("left") } label: {
