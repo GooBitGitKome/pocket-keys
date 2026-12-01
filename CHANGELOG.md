@@ -57,6 +57,8 @@ Current source metadata declares app version `0.1.0`, specification `2.7`, proto
 
 ### Changed
 
+- Keep the iOS keyboard visible when sending text from the focused editor, without forcing it open when it was already closed.
+
 - Remove the redundant text-entry hint about swiping to templates.
 
 - Reduce the text-entry heading and connection-status text sizes, align the top controls to the right, and size them to 44-point touch targets.
