@@ -57,6 +57,8 @@ Current source metadata declares app version `0.1.0`, specification `2.7`, proto
 
 ### Changed
 
+- Remove the redundant text-entry hint about swiping to templates.
+
 - Reduce the text-entry heading and connection-status text sizes, align the top controls to the right, and size them to 44-point touch targets.
 
 - Enlarge the text editor, remove the disconnected send hint, and move text and trackpad navigation to the outer ends of the bottom page controls.

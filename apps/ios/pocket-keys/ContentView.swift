@@ -243,8 +243,6 @@ import SwiftUI
                         Button("元に戻す") { model.undoText(); showClearUndo = false }
                     }.font(.subheadline).padding(10).background(PocketAppearance.surface).cornerRadius(10)
                 }
-                Text("右へスワイプすると、よく使うテンプレートを選べます。")
-                    .font(.caption).foregroundColor(PocketAppearance.secondary)
                 }.padding(16)
                 .frame(minHeight: geometry.size.height, alignment: .top)
             }
