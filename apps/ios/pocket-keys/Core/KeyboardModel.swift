@@ -76,6 +76,9 @@ import Combine
             self.onClipboardInsert?(message)
         }
         session.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
+        session.$connectionState.sink { [weak self] state in
+            if state != .connected { self?.pendingPointer.removeAll() }
+        }.store(in: &subscriptions)
         self.shortcuts.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         self.history.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         self.templates.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)

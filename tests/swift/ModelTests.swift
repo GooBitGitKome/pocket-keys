@@ -150,6 +150,21 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(transport.sent.count, 2)
     }
 
+    func testEmptyEditorKeyDetectorProtectsTextAndIMEComposition() {
+        XCTAssertEqual(EmptyEditorKeyDetector.deletionCommand(currentText: "", hasMarkedText: false), .backspace)
+        XCTAssertEqual(EmptyEditorKeyDetector.replacementCommand(currentText: "", replacementText: "\n",
+                                                                  hasMarkedText: false), .enter)
+
+        XCTAssertNil(EmptyEditorKeyDetector.deletionCommand(currentText: "a", hasMarkedText: false))
+        XCTAssertNil(EmptyEditorKeyDetector.replacementCommand(currentText: "a", replacementText: "\n",
+                                                                 hasMarkedText: false))
+        XCTAssertNil(EmptyEditorKeyDetector.deletionCommand(currentText: "", hasMarkedText: true))
+        XCTAssertNil(EmptyEditorKeyDetector.replacementCommand(currentText: "", replacementText: "\n",
+                                                                 hasMarkedText: true))
+        XCTAssertNil(EmptyEditorKeyDetector.replacementCommand(currentText: "", replacementText: "x",
+                                                                 hasMarkedText: false))
+    }
+
     @MainActor func testEmptyEditorKeyTimeoutFailsQueuedKey() async {
         let transport = FakeTransport(); let clock = FakeScheduler()
         let session = SessionManager(transport: transport, scheduler: clock, logger: RecordingLogger())

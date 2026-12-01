@@ -223,3 +223,21 @@ fn study_operations_are_rejected_without_input() {
     }
     assert!(p.input().0.is_empty());
 }
+
+#[test]
+fn negotiated_movement_skips_ack_but_click_keeps_it() {
+    let mut p = Processor::new(Recorder::default());
+    let hello = serde_json::json!({"id":"550e8400-e29b-41d4-a716-446655440010",
+        "type":"senderInfo","payload":{"protocol_version":2,"capabilities":["trackpad","trackpad_unacked_v1"]}});
+    let movement = serde_json::json!({"id":"550e8400-e29b-41d4-a716-446655440011",
+        "type":"pointer","payload":{"action":"move","x":1,"y":0}});
+    let click = serde_json::json!({"id":"550e8400-e29b-41d4-a716-446655440012",
+        "type":"pointer","payload":{"action":"click","button":"left"}});
+    assert!(p.receive(&frame_for(&hello), 0).is_none());
+    assert!(p.receive(&frame_for(&movement), 1).is_none());
+    assert_eq!(p.input().0.len(), 1);
+    assert_eq!(p.receive(&frame_for(&click), 2).unwrap()["status"], "success");
+    assert_eq!(p.input().0.len(), 2);
+    p.disconnect();
+    assert_eq!(p.receive(&frame_for(&movement), 3).unwrap()["error"], "CAPABILITY_UNSUPPORTED");
+}

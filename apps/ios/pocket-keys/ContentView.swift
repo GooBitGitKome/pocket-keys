@@ -868,8 +868,10 @@ private struct SelectionTextView: UIViewRepresentable {
         var isSettingSelection = false
         init(_ parent: SelectionTextView) { self.parent = parent }
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            if text == "\n", textView.text.isEmpty, textView.markedTextRange == nil {
-                parent.onEmptyKey(.enter)
+            if let command = EmptyEditorKeyDetector.replacementCommand(
+                currentText: textView.text, replacementText: text,
+                hasMarkedText: textView.markedTextRange != nil) {
+                parent.onEmptyKey(command)
                 return false
             }
             return true
@@ -892,7 +894,8 @@ private final class EmptyAwareTextView: UITextView {
     var onEmptyDelete: (() -> Void)?
 
     override func deleteBackward() {
-        if text.isEmpty && markedTextRange == nil {
+        if let command = EmptyEditorKeyDetector.deletionCommand(
+            currentText: text, hasMarkedText: markedTextRange != nil), command == .backspace {
             onEmptyDelete?()
         } else {
             super.deleteBackward()

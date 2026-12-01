@@ -61,6 +61,7 @@ Current source metadata declares app version `0.1.0`, specification `2.7`, proto
 
 - Reduce the text-entry heading and connection-status text sizes, align the top controls to the right, and size them to 44-point touch targets.
 
+- Reduce trackpad movement and scroll latency with compatible Receivers by skipping per-operation acknowledgments and retries. Clicks retain acknowledgment and ordering, and older Receivers keep the acknowledged path.
 - Enlarge the text editor, remove the disconnected send hint, and move text and trackpad navigation to the outer ends of the bottom page controls.
 
 - Add on-page shortcut position controls and design the normal four-column layout to fit the screen; retain scrolling for larger text and two-column layouts when required. Physical layout verification remains pending.

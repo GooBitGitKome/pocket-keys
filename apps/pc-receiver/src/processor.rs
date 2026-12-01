@@ -26,6 +26,7 @@ pub struct Processor<I: InputSink> {
     completed: HashMap<String, Completed>,
     order: VecDeque<String>,
     trackpad_enabled: bool,
+    trackpad_unacked: bool,
 }
 
 impl<I: InputSink> Processor<I> {
@@ -36,6 +37,7 @@ impl<I: InputSink> Processor<I> {
             completed: HashMap::new(),
             order: VecDeque::new(),
             trackpad_enabled: false,
+            trackpad_unacked: false,
         }
     }
     pub fn set_trackpad_enabled(&mut self, enabled: bool) {
@@ -44,6 +46,7 @@ impl<I: InputSink> Processor<I> {
     pub fn disconnect(&mut self) {
         self.assembler.clear();
         self.trackpad_enabled = false;
+        self.trackpad_unacked = false;
     }
     pub fn input(&self) -> &I {
         &self.sink
@@ -60,6 +63,7 @@ impl<I: InputSink> Processor<I> {
         if let Some(control) = sender_info(&bytes, token) {
             if let Ok(capabilities) = control {
                 self.trackpad_enabled = capabilities.iter().any(|c| c == "trackpad");
+                self.trackpad_unacked = capabilities.iter().any(|c| c == "trackpad_unacked_v1");
             }
             return None;
         }
@@ -71,6 +75,12 @@ impl<I: InputSink> Processor<I> {
     }
 
     fn process(&mut self, message: Message, now_ms: u64) -> Option<Value> {
+        if self.trackpad_enabled && self.trackpad_unacked && message.kind == "pointer"
+            && matches!(message.payload["action"].as_str(), Some("move" | "scroll"))
+        {
+            let _ = self.sink.execute(&message);
+            return None;
+        }
         self.prune(now_ms);
         let fingerprint = serde_json::json!([message.kind, message.payload]);
         if let Some(old) = self.completed.get(&message.id) {
