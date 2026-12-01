@@ -197,12 +197,12 @@ import SwiftUI
             }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                Button { model.undoText() } label: { Image(systemName: "arrow.uturn.backward").font(.system(size: 22)).frame(width: 44, height: 48) }
+                Button { model.undoText() } label: { Image(systemName: "arrow.uturn.backward").font(.system(size: 20)).frame(width: 44, height: 44) }
                     .disabled(!model.canUndoText).accessibilityLabel("入力欄を元に戻す")
-                Button { model.redoText() } label: { Image(systemName: "arrow.uturn.forward").font(.system(size: 22)).frame(width: 44, height: 48) }
+                Button { model.redoText() } label: { Image(systemName: "arrow.uturn.forward").font(.system(size: 20)).frame(width: 44, height: 44) }
                     .disabled(!model.canRedoText).accessibilityLabel("入力欄をやり直す")
                 Button { showSettings = true } label: {
-                    Image(systemName: "gearshape").font(.system(size: 22)).frame(width: 48, height: 48)
+                    Image(systemName: "gearshape").font(.system(size: 20)).frame(width: 44, height: 44)
                 }.accessibilityLabel("設定").disabled(model.experimentTextMode || model.experimentInputBlocked)
             }
             .buttonStyle(PocketButtonStyle(padding: 0))
