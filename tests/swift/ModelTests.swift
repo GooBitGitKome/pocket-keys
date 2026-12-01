@@ -17,6 +17,13 @@ final class ModelTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         return SentTextHistoryStore(fileURL: directory.appendingPathComponent("history.json"), logger: RecordingLogger())
     }
+    @MainActor private func waitForSentCount(_ count: Int, transport: FakeTransport) async throws {
+        for _ in 0..<100 {
+            if transport.sent.count >= count { return }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTFail("Timed out waiting for \(count) sent pointer actions; received \(transport.sent.count)")
+    }
     @MainActor func testPersistedDraftRestoresWithoutSendingAndClearsOnlyOnACK() async {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -125,6 +132,82 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(model.text, ""); XCTAssertFalse(model.isTextSending)
         XCTAssertEqual(history.items.map(\.text), ["日本語👋"])
     }
+    @MainActor func testEmptyEditorKeysUseOrderedShortcutQueueAndRespectRestrictions() async {
+        let transport = FakeTransport()
+        let session = SessionManager(transport: transport, scheduler: FakeScheduler(), logger: RecordingLogger())
+        let history = history()
+        let model = KeyboardModel(session: session, shortcuts: store(), history: history, logger: RecordingLogger())
+        model.sendEmptyEditorKey(.backspace)
+        XCTAssertTrue(transport.sent.isEmpty)
+        session.start()
+        model.sendEmptyEditorKey(.backspace)
+        model.sendEmptyEditorKey(.enter)
+        XCTAssertEqual(transport.sent.map(\.payload.command), [.backspace])
+        XCTAssertEqual(model.pendingShortcutCount, 2)
+        transport.ack(transport.sent[0].id)
+        XCTAssertEqual(transport.sent.map(\.payload.command), [.backspace, .enter])
+        transport.ack(transport.sent[1].id)
+        XCTAssertEqual(model.pendingShortcutCount, 0)
+        XCTAssertTrue(history.items.isEmpty)
+        model.text = "draft"
+        model.sendEmptyEditorKey(.enter)
+        model.text = ""
+        model.experimentInputBlocked = true
+        model.sendEmptyEditorKey(.backspace)
+        XCTAssertEqual(transport.sent.count, 2)
+    }
+
+    func testEmptyEditorKeyDetectorProtectsTextAndIMEComposition() {
+        XCTAssertEqual(EmptyEditorKeyDetector.deletionCommand(currentText: "", hasMarkedText: false), .backspace)
+        XCTAssertEqual(EmptyEditorKeyDetector.replacementCommand(currentText: "", replacementText: "\n",
+                                                                  hasMarkedText: false), .enter)
+
+        XCTAssertNil(EmptyEditorKeyDetector.deletionCommand(currentText: "a", hasMarkedText: false))
+        XCTAssertNil(EmptyEditorKeyDetector.replacementCommand(currentText: "a", replacementText: "\n",
+                                                                 hasMarkedText: false))
+        XCTAssertNil(EmptyEditorKeyDetector.deletionCommand(currentText: "", hasMarkedText: true))
+        XCTAssertNil(EmptyEditorKeyDetector.replacementCommand(currentText: "", replacementText: "\n",
+                                                                 hasMarkedText: true))
+        XCTAssertNil(EmptyEditorKeyDetector.replacementCommand(currentText: "", replacementText: "x",
+                                                                 hasMarkedText: false))
+    }
+
+    @MainActor func testEmptyEditorKeyTimeoutFailsQueuedKey() async {
+        let transport = FakeTransport(); let clock = FakeScheduler()
+        let session = SessionManager(transport: transport, scheduler: clock, logger: RecordingLogger())
+        let model = KeyboardModel(session: session, shortcuts: store(), history: history(), logger: RecordingLogger())
+        session.start()
+        model.sendEmptyEditorKey(.backspace)
+        model.sendEmptyEditorKey(.enter)
+        clock.fire(); clock.fire(); clock.fire()
+        XCTAssertEqual(model.pendingShortcutCount, 0)
+        XCTAssertEqual(transport.sent.map(\.payload.command), [.backspace, .backspace, .backspace])
+        XCTAssertNotNil(model.notice)
+    }
+
+    @MainActor func testPendingPointerMovementPrecedesClick() async throws {
+        let transport = FakeTransport()
+        let session = SessionManager(transport: transport, scheduler: FakeScheduler(), logger: RecordingLogger())
+        let model = KeyboardModel(session: session, shortcuts: store(), history: history(), logger: RecordingLogger())
+        session.start()
+        transport.onPeerVersion?(PeerVersionInfo(protocolVersion: 2, specificationVersion: "2.7",
+            applicationVersion: "0.1.0", buildNumber: nil, platform: "macOS", capabilities: ["trackpad"]))
+        model.movePointer(10, 0)
+        try await waitForSentCount(1, transport: transport)
+        XCTAssertEqual(transport.sent.count, 1)
+        model.movePointer(5, 0)
+        model.clickPointer("left")
+        XCTAssertEqual(transport.sent.count, 1)
+        transport.ack(transport.sent[0].id)
+        try await waitForSentCount(2, transport: transport)
+        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(transport.sent[1].payload.action, "move")
+        transport.ack(transport.sent[1].id)
+        try await waitForSentCount(3, transport: transport)
+        XCTAssertEqual(transport.sent.count, 3)
+        XCTAssertEqual(transport.sent[2].payload.action, "click")
+    }
+
     @MainActor func testShortcutPendingAndTimeoutNotice() async {
         let transport = FakeTransport(); let clock = FakeScheduler()
         let session = SessionManager(transport: transport, scheduler: clock, logger: RecordingLogger())
@@ -493,6 +576,7 @@ final class ModelTests: XCTestCase {
         preferences.set(true, forKey: "largeShortcutButtons")
         preferences.set(false, forKey: "showTrackpadPage")
         preferences.set(1, forKey: "defaultStartPage")
+        preferences.set(0.75, forKey: "shortcutVerticalPosition")
 
         let exported = ConfigurationBackup.export(model: model, preferences: preferences)
         XCTAssertTrue(exported.isValid)
@@ -514,6 +598,12 @@ final class ModelTests: XCTestCase {
 
         let decoded = try ConfigurationBackup.decode(from: jsonData)
         XCTAssertTrue(decoded.apply(to: targetModel, preferences: targetPreferences))
+        XCTAssertEqual(targetPreferences.double(forKey: "shortcutVerticalPosition"), 0.75)
+        var legacyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: jsonData) as? [String: Any])
+        legacyJSON.removeValue(forKey: "shortcutVerticalPosition")
+        let legacy = try ConfigurationBackup.decode(from: JSONSerialization.data(withJSONObject: legacyJSON))
+        XCTAssertTrue(legacy.apply(to: targetModel, preferences: targetPreferences))
+        XCTAssertEqual(targetPreferences.double(forKey: "shortcutVerticalPosition"), 0)
         XCTAssertEqual(targetShortcuts.presets.map(\.name), shortcuts.presets.map(\.name))
         XCTAssertEqual(targetTemplates.items.map(\.title), templates.items.map(\.title))
         XCTAssertTrue(targetTemplates.keepsOrder)

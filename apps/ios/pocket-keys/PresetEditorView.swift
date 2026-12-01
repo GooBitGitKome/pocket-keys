@@ -36,7 +36,7 @@ struct PresetSettingsView: View {
                 }
                 Section(header: Text("操作と保存")) {
                     Toggle("ショートカットを大きく表示（2列）", isOn: $largeShortcutButtons)
-                    Toggle("トラックパッドページを表示", isOn: $showTrackpadPage)
+                    Toggle("起動ページにトラックパッドを選択可能にする", isOn: $showTrackpadPage)
                     Picker("起動時のページ", selection: $defaultStartPage) {
                         if showTrackpadPage { Text("トラックパッド").tag(0) }
                         Text("よく使うテンプレート").tag(1)

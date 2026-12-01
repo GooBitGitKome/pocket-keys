@@ -20,6 +20,7 @@ import Combine
         let enqueuedAt: TimeInterval
         let queueDepth: Int
         var queueWaitMs: Int?
+        let skipsAck: Bool
         var retryCount = 0
     }
     private let transport: Transport
@@ -110,7 +111,9 @@ import Combine
         guard current?.message.id != message.id && !queue.contains(where: { $0.message.id == message.id }) else { return }
         queue.append(Pending(message: message, completion: completion, started: Date(),
                              enqueuedAt: ProcessInfo.processInfo.systemUptime,
-                             queueDepth: queue.count + (current == nil ? 0 : 1) + 1))
+                             queueDepth: queue.count + (current == nil ? 0 : 1) + 1,
+                             skipsAck: supportsTrackpad && receiverVersion?.capabilities?.contains("trackpad_unacked_v1") == true
+                                && message.type == .pointer && ["move", "scroll"].contains(message.payload.action ?? "")))
         processQueue()
     }
 
@@ -139,6 +142,7 @@ import Combine
             case .success:
                 self.bleSendMs = self.sendStartedAt.map { Self.elapsedMs(since: $0) }
                 self.bleCompletedAt = ProcessInfo.processInfo.systemUptime
+                if current.skipsAck { self.finish(.success(())); return }
                 self.timer = self.scheduler.schedule(after: current.message.type == .studySync ? 30 : self.ackTimeout) { [weak self] in self?.onTimeout() }
             case .failure(let error): self.finish(.failure(error))
             }
@@ -153,7 +157,7 @@ import Combine
 
     func onTimeout() {
         guard current != nil else { return }
-        if connectionState == .connected && current!.retryCount < maxRetries {
+        if connectionState == .connected && !current!.skipsAck && current!.retryCount < maxRetries {
             current!.retryCount += 1; log("send_retry"); sendCurrentMessage()
         } else {
             if current?.message.type == .command || current?.message.type == .keyCombination {
@@ -201,6 +205,7 @@ import Combine
             logger.record(OperationEvent("connection_lost"))
             logger.record(OperationEvent("reconnect_started"))
             timer?.cancel(); attempt = UUID(); transport.cancelPending(); failQueue()
+            if current?.skipsAck == true { finish(.failure(.disconnected)) }
             if current != nil {
                 timer = scheduler.schedule(after: 15) { [weak self] in self?.finish(.failure(.disconnected)) }
             }

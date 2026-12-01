@@ -14,6 +14,7 @@ struct ConfigurationBackup: Codable, Equatable {
     let savesHistory: Bool
     let showTrackpadPage: Bool
     let defaultStartPage: Int
+    let shortcutVerticalPosition: Double?
 
     var isValid: Bool {
         guard schemaVersion == Self.currentSchemaVersion,
@@ -23,7 +24,8 @@ struct ConfigurationBackup: Codable, Equatable {
               templates.count <= PhraseTemplateStore.maximumCount,
               templates.allSatisfy(\.isValid),
               Set(templates.map(\.id)).count == templates.count,
-              (0...3).contains(defaultStartPage) else { return false }
+              (0...3).contains(defaultStartPage),
+              shortcutVerticalPosition.map({ $0.isFinite && (0...1).contains($0) }) ?? true else { return false }
         if let selectedPresetID, !presets.contains(where: { $0.id == selectedPresetID }) {
             return false
         }
@@ -47,7 +49,8 @@ struct ConfigurationBackup: Codable, Equatable {
             clearTextGestureEnabled: preferences.object(forKey: "clearTextGestureEnabled") as? Bool ?? true,
             savesHistory: model.savesHistory,
             showTrackpadPage: preferences.object(forKey: "showTrackpadPage") as? Bool ?? true,
-            defaultStartPage: clampedStart
+            defaultStartPage: clampedStart,
+            shortcutVerticalPosition: preferences.object(forKey: "shortcutVerticalPosition") as? Double ?? 0
         )
     }
 
@@ -80,6 +83,7 @@ struct ConfigurationBackup: Codable, Equatable {
         preferences.set(clearTextGestureEnabled, forKey: "clearTextGestureEnabled")
         preferences.set(showTrackpadPage, forKey: "showTrackpadPage")
         preferences.set(defaultStartPage, forKey: "defaultStartPage")
+        preferences.set(shortcutVerticalPosition ?? 0, forKey: "shortcutVerticalPosition")
         return true
     }
 }

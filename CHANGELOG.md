@@ -57,6 +57,19 @@ Current source metadata declares app version `0.1.0`, specification `2.7`, proto
 
 ### Changed
 
+- Keep the iOS keyboard visible when sending text from the focused editor, without forcing it open when it was already closed.
+
+- Remove the redundant text-entry hint about swiping to templates.
+
+- Reduce the text-entry heading and connection-status text sizes, align the top controls to the right, and size them to 44-point touch targets.
+
+- Reduce trackpad movement and scroll latency with compatible Receivers by skipping per-operation acknowledgments and retries. Clicks retain acknowledgment and ordering, and older Receivers keep the acknowledged path.
+- Enlarge the text editor, remove the disconnected send hint, and move text and trackpad navigation to the outer ends of the bottom page controls.
+
+- Add on-page shortcut position controls and design the normal four-column layout to fit the screen; retain scrolling for larger text and two-column layouts when required. Physical layout verification remains pending.
+
+- Route trackpad access through a header control and provide one-finger scroll mode; surface tapping exits scroll mode without clicking. Preserve small pointer movement fractions. Halve shortcut cell heights and add a shared saved vertical position; forward empty-editor delete and return as PC key actions. Physical device accessibility and pointer performance verification remain pending.
+
 - Organize documentation entry points and document the Issue-to-acceptance development lifecycle, human/AI roles, and locations for requirements, design, and ADRs. Update Issue and PR templates to support acceptance verification before closing an Issue.
 
 - Reset the experimental application version from 2.7.0 to 0.1.0 as the initial development baseline, with the prototype still in progress. Continue with 0.x.y until the formal 1.0.0 release; specification and BLE protocol versions remain unchanged. Existing installations and update mechanisms may treat this lower version as older.

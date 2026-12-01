@@ -38,7 +38,7 @@ enum VersionInfo {
             applicationVersion: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development",
             buildNumber: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
             platform: "iOS",
-            capabilities: ["clipboard_transfer", "trackpad", "study_sync_v1", "study_independent_v1"]
+            capabilities: ["clipboard_transfer", "trackpad", "trackpad_unacked_v1", "study_sync_v1", "study_independent_v1"]
         )
     }
 }
