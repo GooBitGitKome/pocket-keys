@@ -391,6 +391,7 @@ import SwiftUI
                 enabled: model.session.connectionState == .connected && trackpadReceiverCompatible && !model.isTextSending && !model.experimentInputBlocked,
                 sensitivity: trackpadSensitivity,
                 scrollMode: scrollMode,
+                supportsDoubleTap: model.session.receiverVersion?.capabilities?.contains("trackpad_double_click_v1") == true,
                 onMove: { model.movePointer($0, $1) },
                 onScroll: { model.scrollPointer($0, $1) },
                 onClick: { model.clickPointer($0) },
@@ -924,6 +925,7 @@ private struct TrackpadTouchSurface: UIViewRepresentable {
     let enabled: Bool
     let sensitivity: Double
     let scrollMode: Bool
+    let supportsDoubleTap: Bool
     let onMove: (Int, Int) -> Void
     let onScroll: (Int, Int) -> Void
     let onClick: (String) -> Void
@@ -940,6 +942,7 @@ private struct TrackpadTouchSurface: UIViewRepresentable {
         view.enabled = enabled
         view.sensitivity = sensitivity
         view.scrollMode = scrollMode
+        view.doubleTapEnabled = enabled && !scrollMode && supportsDoubleTap
         view.onMove = onMove
         view.onScroll = onScroll
         view.onClick = onClick
@@ -959,6 +962,11 @@ private final class TrackpadTouchView: UIView {
     private var remainderY = 0.0
     private var pan: UIPanGestureRecognizer!
     private var oneFingerTap: UITapGestureRecognizer!
+    private var doubleTap: UITapGestureRecognizer!
+    var doubleTapEnabled: Bool {
+        get { doubleTap.isEnabled }
+        set { doubleTap.isEnabled = newValue }
+    }
     private var twoFingerTap: UITapGestureRecognizer!
     private var activeFingers = 1
 
@@ -982,9 +990,12 @@ private final class TrackpadTouchView: UIView {
 
         oneFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleOneFingerTap))
         oneFingerTap.numberOfTouchesRequired = 1
+        doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap))
+        doubleTap.numberOfTapsRequired = 2
+        oneFingerTap.require(toFail: doubleTap)
         twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTap))
         twoFingerTap.numberOfTouchesRequired = 2
-        for tap in [oneFingerTap!, twoFingerTap!] {
+        for tap in [oneFingerTap!, twoFingerTap!, doubleTap!] {
             tap.cancelsTouchesInView = false
             tap.require(toFail: pan)
             addGestureRecognizer(tap)
@@ -1031,6 +1042,10 @@ private final class TrackpadTouchView: UIView {
         if scrollMode { scrollMode = false; onExitScrollMode?() }
         else { onClick?("left") }
     }
+    @objc private func handleDoubleTap() {
+        if enabled && !scrollMode { onClick?("doubleLeft") }
+    }
+
     @objc private func handleTwoFingerTap() { if enabled { onClick?("right") } }
 
 }
