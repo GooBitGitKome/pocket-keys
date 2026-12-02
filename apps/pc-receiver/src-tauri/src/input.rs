@@ -340,6 +340,10 @@ fn execute_direct(app: &tauri::AppHandle, message: &Message) -> Result<(), &'sta
                     .as_str()
                     .ok_or("INVALID_PAYLOAD")?
                 {
+                    "doubleLeft" => {
+                        enigo.button(Button::Left, Click).map_err(|_| "INPUT_FAILED")?;
+                        return enigo.button(Button::Left, Click).map_err(|_| "INPUT_FAILED");
+                    }
                     "left" => Button::Left,
                     "right" => Button::Right,
                     "middle" => Button::Middle,

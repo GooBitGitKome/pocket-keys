@@ -822,7 +822,7 @@ async fn active_session(
 ) -> Result<(), &'static str> {
     let hello = serde_json::json!({"type":"hello","version":2,"protocol_version":2,
         "specification_version":"2.7","application_version":env!("CARGO_PKG_VERSION"),"platform":if cfg!(target_os="macos") {"macOS"} else {"Windows"},
-        "capabilities":["sender_info","office_shortcuts","trackpad","trackpad_unacked_v1","trackpad_drag_v1"]});
+        "capabilities":["sender_info","office_shortcuts","trackpad","trackpad_unacked_v1","trackpad_drag_v1","trackpad_double_click_v1"]});
     let bytes = serde_json::to_vec(&hello).map_err(|_| "設定エラー")?;
     device
         .write(&rx_char, &bytes, WriteType::WithResponse)

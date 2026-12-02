@@ -257,7 +257,7 @@ pub fn decode(data: &[u8], token: [u8; 8]) -> Result<Message, DecodeError> {
                 exact(p, &["action", "button"])
                     && p["button"]
                         .as_str()
-                        .is_some_and(|s| ["left", "right", "middle"].contains(&s))
+                        .is_some_and(|s| ["left", "right", "middle", "doubleLeft"].contains(&s))
             }
             _ => false,
         },

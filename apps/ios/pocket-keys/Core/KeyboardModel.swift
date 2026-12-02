@@ -146,7 +146,7 @@ import Combine
         if experimentTextMode {
             experimentEventHandler?("pointer_click", "pointer", nil, ["button": button])
         }
-        guard ["left", "right", "middle"].contains(button) else { return }
+        guard ["left", "right", "middle", "doubleLeft"].contains(button) else { return }
         guard pendingPointer.count < 32 else { notice = SendFailure.queueFull.localizedDescription; return }
         pendingPointer.append(("click:" + button, 0, 0))
         flushPointerNow()
