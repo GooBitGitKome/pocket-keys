@@ -23,6 +23,7 @@ mod windows_clipboard;
 pub struct DesktopInput {
     app: tauri::AppHandle,
     last_timing: Mutex<Option<InputTiming>>,
+    drag_held: bool,
 }
 #[derive(Clone, Copy)]
 pub struct InputTiming {
@@ -34,6 +35,7 @@ impl DesktopInput {
         Self {
             app,
             last_timing: Mutex::new(None),
+            drag_held: false,
         }
     }
     pub fn take_last_timing(&self) -> Option<InputTiming> {
@@ -331,6 +333,8 @@ fn execute_direct(app: &tauri::AppHandle, message: &Message) -> Result<(), &'sta
                     .map_err(|_| "INPUT_FAILED")?;
                 enigo.scroll(-y, Axis::Vertical).map_err(|_| "INPUT_FAILED")
             }
+            "dragStart" => enigo.button(Button::Left, Press).map_err(|_| "INPUT_FAILED"),
+            "dragEnd" => enigo.button(Button::Left, Release).map_err(|_| "INPUT_FAILED"),
             "click" => {
                 let button = match message.payload["button"]
                     .as_str()
@@ -354,7 +358,32 @@ fn execute_direct(app: &tauri::AppHandle, message: &Message) -> Result<(), &'sta
 }
 
 impl InputSink for DesktopInput {
+    fn disconnect(&mut self) {
+        if self.drag_held {
+            let release = Message {
+                id: String::new(),
+                kind: "pointer".into(),
+                payload: [("action".into(), "dragEnd".into())].into_iter().collect(),
+            };
+            let _ = self.execute(&release);
+        }
+    }
+
     fn execute(&mut self, message: &Message) -> Result<(), &'static str> {
+        let drag_action = if message.kind == "pointer" { message.payload["action"].as_str() } else { None };
+        if drag_action == Some("dragStart") {
+            if self.drag_held { return Ok(()); }
+            self.drag_held = true;
+        }
+        if drag_action == Some("dragEnd") && !self.drag_held { return Ok(()); }
+        let result = self.dispatch(message);
+        if result.is_ok() && drag_action == Some("dragEnd") { self.drag_held = false; }
+        result
+    }
+}
+
+impl DesktopInput {
+    fn dispatch(&self, message: &Message) -> Result<(), &'static str> {
         #[cfg(target_os = "macos")]
         {
             let started = Instant::now();

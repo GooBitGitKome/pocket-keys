@@ -241,3 +241,35 @@ fn negotiated_movement_skips_ack_but_click_keeps_it() {
     p.disconnect();
     assert_eq!(p.receive(&frame_for(&movement), 3).unwrap()["error"], "CAPABILITY_UNSUPPORTED");
 }
+
+#[test]
+fn drag_transitions_are_acknowledged_and_disconnect_releases_input() {
+    #[derive(Default)]
+    struct DragRecorder(Vec<String>);
+    impl InputSink for DragRecorder {
+        fn execute(&mut self, message: &Message) -> Result<(), &'static str> {
+            self.0.push(message.payload["action"].as_str().unwrap().into());
+            Ok(())
+        }
+        fn disconnect(&mut self) {
+            self.0.push("disconnect".into());
+        }
+    }
+    let mut processor = Processor::new(DragRecorder::default());
+    let hello = serde_json::json!({"id":"550e8400-e29b-41d4-a716-446655440020",
+        "type":"senderInfo","payload":{"protocol_version":2,"capabilities":["trackpad","trackpad_unacked_v1"]}});
+    assert!(processor.receive(&frame_for(&hello), 0).is_none());
+    for (index, payload) in [
+        serde_json::json!({"action":"dragStart"}),
+        serde_json::json!({"action":"move","x":1,"y":2}),
+        serde_json::json!({"action":"dragEnd"}),
+    ].into_iter().enumerate() {
+        let message = serde_json::json!({"id":format!("550e8400-e29b-41d4-a716-44665544003{index}"),
+            "type":"pointer","payload":payload});
+        let result = processor.receive(&frame_for(&message), index as u64 + 1);
+        assert_eq!(result.is_some(), index != 1);
+        if let Some(ack) = result { assert_eq!(ack["status"], "success"); }
+    }
+    processor.disconnect();
+    assert_eq!(processor.input().0, ["dragStart", "move", "dragEnd", "disconnect"]);
+}

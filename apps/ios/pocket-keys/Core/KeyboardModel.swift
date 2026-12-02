@@ -52,6 +52,14 @@ import Combine
     private var containsClipboardContent = false
     private var experimentMessageIDs: Set<UUID> = []
     private var pendingPointer: [(action: String, x: Int, y: Int)] = []
+    @Published private(set) var dragging = false
+    @Published private(set) var dragTransition = false
+    @Published var showsDropActions = false
+    private var showActionsOnRelease = false
+    private var cancelAfterStart = false
+    var supportsDrag: Bool {
+        session.receiverVersion?.capabilities?.contains("trackpad_drag_v1") == true
+    }
     private var pointerInFlight = false
     private var pointerFlushScheduled = false
     var onClipboardInsert: ((ClipboardTextMessage) -> Void)?
@@ -77,7 +85,14 @@ import Combine
         }
         session.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         session.$connectionState.sink { [weak self] state in
-            if state != .connected { self?.pendingPointer.removeAll() }
+            if state != .connected {
+                self?.pendingPointer.removeAll()
+                self?.dragging = false
+                self?.dragTransition = false
+                self?.showsDropActions = false
+                self?.showActionsOnRelease = false
+                self?.cancelAfterStart = false
+            }
         }.store(in: &subscriptions)
         self.shortcuts.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         self.history.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
@@ -88,7 +103,45 @@ import Combine
     var canRedoText: Bool { !textRedo.isEmpty }
     func movePointer(_ dx: Int, _ dy: Int) { queuePointer("move", dx, dy) }
     func scrollPointer(_ dx: Int, _ dy: Int) { queuePointer("scroll", dx, dy) }
+    func toggleDrag() {
+        guard supportsDrag, session.connectionState == .connected, !dragTransition,
+              !isTextSending, !experimentInputBlocked, session.studyInputContext == nil else { return }
+        if dragging {
+            endDrag(showActions: true)
+        } else {
+            guard pendingPointer.count < 32 else { return }
+            showsDropActions = false
+            dragTransition = true
+            pendingPointer.append(("dragStart", 0, 0))
+            flushPointerNow()
+        }
+    }
+
+    func endDrag(showActions: Bool = false) {
+        if !showActions { showsDropActions = false; showActionsOnRelease = false }
+        if dragTransition {
+            if !dragging { cancelAfterStart = true }
+            return
+        }
+        guard dragging, session.connectionState == .connected else { return }
+        showActionsOnRelease = showActions
+        dragTransition = true
+        pendingPointer.append(("dragEnd", 0, 0))
+        flushPointerNow()
+    }
+
+    func performDropAction(_ command: InputCommand) {
+        guard showsDropActions, [.copy, .cut, .paste].contains(command),
+              session.connectionState == .connected, !isTextSending,
+              !experimentInputBlocked, session.studyInputContext == nil else { return }
+        showsDropActions = false
+        session.enqueue(.command(command)) { [weak self] result in
+            if case .failure(let error) = result { self?.notice = error.localizedDescription }
+        }
+    }
+
     func clickPointer(_ button: String) {
+        guard !dragging, !dragTransition else { return }
         guard session.studyInputContext == nil, !experimentInputBlocked, session.supportsTrackpad, session.connectionState == .connected else { return }
         if experimentTextMode {
             experimentEventHandler?("pointer_click", "pointer", nil, ["button": button])
@@ -129,7 +182,9 @@ import Combine
         item.x -= dx; item.y -= dy
         if item.x != 0 || item.y != 0 { pendingPointer.insert(item, at: 0) }
         let message: OutgoingMessage
-        if item.action.hasPrefix("click:") {
+        if item.action == "dragStart" || item.action == "dragEnd" {
+            message = OutgoingMessage(id: UUID(), type: .pointer, payload: MessagePayload(action: item.action))
+        } else if item.action.hasPrefix("click:") {
             message = .pointerClick(String(item.action.dropFirst(6)))
         } else {
             message = item.action == "move" ? .pointerMove(dx, dy) : .pointerScroll(dx, dy)
@@ -138,9 +193,29 @@ import Combine
         session.enqueue(message) { [weak self] result in
             guard let self else { return }
             self.pointerInFlight = false
+            if item.action == "dragStart" || item.action == "dragEnd" {
+                self.dragTransition = false
+                guard self.session.connectionState == .connected else { return }
+                if case .success = result {
+                    self.dragging = item.action == "dragStart"
+                    if self.dragging && self.cancelAfterStart {
+                        self.cancelAfterStart = false
+                        self.endDrag()
+                    } else if !self.dragging {
+                        self.showsDropActions = self.showActionsOnRelease
+                        self.showActionsOnRelease = false
+                    }
+                } else if item.action == "dragStart" {
+                    self.dragging = true
+                    self.endDrag()
+                    return
+                }
+            }
             if case .failure(let error) = result {
                 self.pendingPointer.removeAll()
+                self.dragTransition = false
                 self.notice = error.localizedDescription
+                if self.dragging && item.action != "dragEnd" { self.endDrag() }
             } else {
                 self.schedulePointerFlush()
             }

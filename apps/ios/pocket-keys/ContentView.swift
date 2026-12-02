@@ -140,7 +140,7 @@ import SwiftUI
             }
         }
         .onChange(of: selectedPage) { page in
-            if page != 0 { scrollMode = false }
+            if page != 0 { scrollMode = false; model.endDrag() }
             adjustingShortcuts = false
             if model.experimentTextMode {
                 model.experimentEventHandler?("navigation", "page", nil, ["page_index": String(page)])
@@ -393,7 +393,7 @@ import SwiftUI
                 scrollMode: scrollMode,
                 supportsDoubleTap: model.session.receiverVersion?.capabilities?.contains("trackpad_double_click_v1") == true,
                 onMove: { model.movePointer($0, $1) },
-                onScroll: { model.scrollPointer($0, $1) },
+                onScroll: { if !model.dragging && !model.dragTransition { model.scrollPointer($0, $1) } },
                 onClick: { model.clickPointer($0) },
                 onExitScrollMode: { scrollMode = false }
             )
@@ -407,13 +407,22 @@ import SwiftUI
             .accessibilityHint("一本指でカーソル移動、タップで左クリック、二本指でスクロール、二本指タップで右クリック")
             .disabled(model.session.connectionState != .connected || !trackpadReceiverCompatible || model.isTextSending || model.experimentInputBlocked)
 
-            Button { scrollMode.toggle() } label: {
-                Label(scrollMode ? "スクロール中（タップで終了）" : "スクロールモード", systemImage: "arrow.up.and.down")
-                    .frame(maxWidth: .infinity, minHeight: 44)
+            HStack(spacing: 10) {
+                Button { scrollMode = false; model.toggleDrag() } label: {
+                    Label(model.dragging ? "ドロップ" : "ドラッグ", systemImage: "hand.draw")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(PocketButtonStyle(selected: model.dragging))
+                .disabled(!model.supportsDrag || model.dragTransition || model.session.connectionState != .connected)
+
+                Button { model.endDrag(); scrollMode.toggle() } label: {
+                    Label(scrollMode ? "スクロール中" : "スクロールモード", systemImage: "arrow.up.and.down")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(PocketButtonStyle(selected: scrollMode))
+                .accessibilityValue(scrollMode ? "オン" : "オフ")
+                .disabled(model.session.connectionState != .connected || !trackpadReceiverCompatible)
             }
-            .buttonStyle(PocketButtonStyle(selected: scrollMode))
-            .accessibilityValue(scrollMode ? "オン" : "オフ")
-            .disabled(model.session.connectionState != .connected || !trackpadReceiverCompatible)
 
             HStack(spacing: 10) {
                 Button { model.clickPointer("left") } label: {
@@ -458,6 +467,55 @@ import SwiftUI
             }
         }
         .padding(16)
+        .sheet(isPresented: $model.showsDropActions) {
+            if #available(iOS 16.0, *) {
+                dropActionsDialog.presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            } else {
+                dropActionsDialog
+            }
+        }
+    }
+
+    private var dropActionsDialog: some View {
+        VStack(spacing: 10) {
+            Text("ドロップ後の操作")
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 4)
+
+            dropActionButton("コピー", systemImage: "doc.on.doc") {
+                model.performDropAction(.copy)
+            }
+            dropActionButton("カット", systemImage: "scissors") {
+                model.performDropAction(.cut)
+            }
+            dropActionButton("ペースト", systemImage: "doc.on.clipboard") {
+                model.performDropAction(.paste)
+            }
+            dropActionButton("右クリック", systemImage: "hand.point.up.left") {
+                model.showsDropActions = false
+                model.clickPointer("right")
+            }
+
+            Button { model.showsDropActions = false } label: {
+                Text("閉じる")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(PocketButtonStyle())
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(PocketAppearance.canvas)
+    }
+
+    private func dropActionButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.title3.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 48)
+        }
+        .buttonStyle(PocketButtonStyle(kind: .primary, padding: 6))
     }
 
     private func shortcutPage(_ preset: ShortcutPreset) -> some View {

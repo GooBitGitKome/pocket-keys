@@ -205,7 +205,10 @@ import Combine
             logger.record(OperationEvent("connection_lost"))
             logger.record(OperationEvent("reconnect_started"))
             timer?.cancel(); attempt = UUID(); transport.cancelPending(); failQueue()
-            if current?.skipsAck == true { finish(.failure(.disconnected)) }
+            if let pending = current, pending.skipsAck || (pending.message.type == .pointer
+                && ["dragStart", "dragEnd"].contains(pending.message.payload.action ?? "")) {
+                finish(.failure(.disconnected))
+            }
             if current != nil {
                 timer = scheduler.schedule(after: 15) { [weak self] in self?.finish(.failure(.disconnected)) }
             }
