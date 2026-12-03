@@ -70,3 +70,24 @@ int pk_external_power(void) {
     CFRelease(info);
     return external;
 }
+
+// Prevents App Nap and timer coalescing while an iPhone is connected. The
+// system may still sleep when idle. Balanced by pk_activity_end.
+static id pk_activity = nil;
+
+void pk_activity_begin(void) {
+    @synchronized([NSProcessInfo class]) {
+        if (pk_activity) return;
+        pk_activity = [[NSProcessInfo processInfo]
+            beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical
+                              reason:@"Receiving input from iPhone"];
+    }
+}
+
+void pk_activity_end(void) {
+    @synchronized([NSProcessInfo class]) {
+        if (!pk_activity) return;
+        [[NSProcessInfo processInfo] endActivity:pk_activity];
+        pk_activity = nil;
+    }
+}

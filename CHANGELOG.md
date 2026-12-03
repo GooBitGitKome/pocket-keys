@@ -4,6 +4,10 @@ This file records changes to the source line. Entries under **Unreleased** are n
 
 ## [Unreleased]
 
+### Fixed
+
+- Merge unacknowledged pointer movement and scrolling already waiting in the Receiver, skip empty scroll axes, and prevent macOS App Nap and timer coalescing while an iPhone session is active. Click and drag ordering and the BLE protocol are unchanged. Physical latency and the effect on slowdown over time remain to be measured.
+
 ## [0.2.0] - 2026-12-03
 
 Current source metadata declares app version `0.2.0`, specification `2.7`, protocol `2`, and iOS build `8`. The v0.1.0 tag identifies the prototype baseline; publication is a separate decision.

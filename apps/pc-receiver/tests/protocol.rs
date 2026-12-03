@@ -273,3 +273,50 @@ fn drag_transitions_are_acknowledged_and_disconnect_releases_input() {
     processor.disconnect();
     assert_eq!(processor.input().0, ["dragStart", "move", "dragEnd", "disconnect"]);
 }
+
+#[derive(Default)]
+struct Payloads(Vec<Value>);
+impl InputSink for Payloads {
+    fn execute(&mut self, message: &Message) -> Result<(), &'static str> {
+        self.0.push(Value::Object(message.payload.clone()));
+        Ok(())
+    }
+}
+
+#[test]
+fn queued_movement_merges_without_losing_distance_or_order() {
+    let mut p = Processor::new(Payloads::default());
+    let mut n = 0;
+    let mut message = |kind: &str, payload: Value| {
+        n += 1;
+        frame_for(&serde_json::json!({
+            "id":format!("550e8400-e29b-41d4-a716-4466554401{n:02}"),"type":kind,"payload":payload}))
+    };
+    let hello = frame_for(&serde_json::json!({"id":"550e8400-e29b-41d4-a716-446655440010",
+        "type":"senderInfo","payload":{"protocol_version":2,"capabilities":["trackpad","trackpad_unacked_v1"]}}));
+    assert!(p.receive(&hello, 0).is_none());
+    // frame tokens use the first 8 UUID bytes, so each frame completes before the next.
+    for (x, y) in [(5, -2), (7, 1)] {
+        let f = message("pointer", serde_json::json!({"action":"move","x":x,"y":y}));
+        assert!(p.receive_queued(&f, 1).is_none());
+    }
+    assert!(p.input().0.is_empty());
+    let f = message("pointer", serde_json::json!({"action":"click","button":"left"}));
+    assert_eq!(p.receive_queued(&f, 2).unwrap()["status"], "success");
+    for y in [1500, 1500] {
+        let f = message("pointer", serde_json::json!({"action":"scroll","x":0,"y":y}));
+        assert!(p.receive_queued(&f, 3).is_none());
+    }
+    p.flush_pointer();
+    assert_eq!(p.input().0, vec![
+        serde_json::json!({"action":"move","x":12,"y":-1}),
+        serde_json::json!({"action":"click","button":"left"}),
+        serde_json::json!({"action":"scroll","x":0,"y":1500}),
+        serde_json::json!({"action":"scroll","x":0,"y":1500}),
+    ]);
+    let f = message("pointer", serde_json::json!({"action":"move","x":1,"y":1}));
+    p.receive_queued(&f, 4);
+    p.disconnect();
+    p.flush_pointer();
+    assert_eq!(p.input().0.len(), 4);
+}

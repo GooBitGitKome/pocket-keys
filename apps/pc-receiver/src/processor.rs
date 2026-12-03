@@ -28,6 +28,7 @@ pub struct Processor<I: InputSink> {
     order: VecDeque<String>,
     trackpad_enabled: bool,
     trackpad_unacked: bool,
+    pending_pointer: Option<Message>,
 }
 
 impl<I: InputSink> Processor<I> {
@@ -39,12 +40,14 @@ impl<I: InputSink> Processor<I> {
             order: VecDeque::new(),
             trackpad_enabled: false,
             trackpad_unacked: false,
+            pending_pointer: None,
         }
     }
     pub fn set_trackpad_enabled(&mut self, enabled: bool) {
         self.trackpad_enabled = enabled;
     }
     pub fn disconnect(&mut self) {
+        self.pending_pointer = None;
         self.sink.disconnect();
         self.assembler.clear();
         self.trackpad_enabled = false;
@@ -58,6 +61,15 @@ impl<I: InputSink> Processor<I> {
     }
 
     pub fn receive(&mut self, frame: &[u8], now_ms: u64) -> Option<Value> {
+        let result = self.receive_queued(frame, now_ms);
+        self.flush_pointer();
+        result
+    }
+
+    /// Like `receive`, but leaves unacknowledged movement pending so that
+    /// adjacent frames already waiting in the transport become one OS event.
+    /// The owner calls `flush_pointer` once no more frames are waiting.
+    pub fn receive_queued(&mut self, frame: &[u8], now_ms: u64) -> Option<Value> {
         let (token, bytes) = match self.assembler.add(frame, now_ms) {
             Ok(Some(v)) => v,
             _ => return None,
@@ -80,9 +92,11 @@ impl<I: InputSink> Processor<I> {
         if self.trackpad_enabled && self.trackpad_unacked && message.kind == "pointer"
             && matches!(message.payload["action"].as_str(), Some("move" | "scroll"))
         {
-            let _ = self.sink.execute(&message);
+            self.queue_pointer(message);
             return None;
         }
+        // Movement received earlier must reach the OS before this operation.
+        self.flush_pointer();
         self.prune(now_ms);
         let fingerprint = serde_json::json!([message.kind, message.payload]);
         if let Some(old) = self.completed.get(&message.id) {
@@ -120,6 +134,30 @@ impl<I: InputSink> Processor<I> {
             }
         }
         Some(result)
+    }
+
+    pub fn flush_pointer(&mut self) {
+        if let Some(message) = self.pending_pointer.take() {
+            let _ = self.sink.execute(&message);
+        }
+    }
+
+    fn queue_pointer(&mut self, message: Message) {
+        if let Some(pending) = self.pending_pointer.as_mut() {
+            let sum = |key: &str| {
+                let total = pending.payload[key].as_i64()? + message.payload[key].as_i64()?;
+                (-2000..=2000).contains(&total).then_some(total)
+            };
+            if pending.payload["action"] == message.payload["action"] {
+                if let (Some(x), Some(y)) = (sum("x"), sum("y")) {
+                    pending.payload.insert("x".into(), x.into());
+                    pending.payload.insert("y".into(), y.into());
+                    return;
+                }
+            }
+            self.flush_pointer();
+        }
+        self.pending_pointer = Some(message);
     }
 
     fn prune(&mut self, now_ms: u64) {

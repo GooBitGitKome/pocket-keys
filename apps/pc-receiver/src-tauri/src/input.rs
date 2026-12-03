@@ -328,10 +328,18 @@ fn execute_direct(app: &tauri::AppHandle, message: &Message) -> Result<(), &'sta
             "scroll" => {
                 let x = message.payload["x"].as_i64().ok_or("INVALID_PAYLOAD")? as i32;
                 let y = message.payload["y"].as_i64().ok_or("INVALID_PAYLOAD")? as i32;
-                enigo
-                    .scroll(x, Axis::Horizontal)
-                    .map_err(|_| "INPUT_FAILED")?;
-                enigo.scroll(-y, Axis::Vertical).map_err(|_| "INPUT_FAILED")
+                // enigo waits about 20 ms per event, so do not post empty axes.
+                if x != 0 {
+                    enigo
+                        .scroll(x, Axis::Horizontal)
+                        .map_err(|_| "INPUT_FAILED")?;
+                }
+                if y != 0 {
+                    enigo
+                        .scroll(-y, Axis::Vertical)
+                        .map_err(|_| "INPUT_FAILED")?;
+                }
+                Ok(())
             }
             "dragStart" => enigo.button(Button::Left, Press).map_err(|_| "INPUT_FAILED"),
             "dragEnd" => enigo.button(Button::Left, Release).map_err(|_| "INPUT_FAILED"),
