@@ -185,6 +185,27 @@ final class ModelTests: XCTestCase {
         XCTAssertNotNil(model.notice)
     }
 
+    @MainActor func testPointerImmediateSendAndCoalescingDuringStalledTransport() async {
+        let transport = FakeTransport()
+        transport.autoComplete = false
+        let session = SessionManager(transport: transport, scheduler: FakeScheduler(), logger: RecordingLogger())
+        let model = KeyboardModel(session: session, shortcuts: store(), history: history(), logger: RecordingLogger())
+        session.start()
+        transport.onPeerVersion?(PeerVersionInfo(protocolVersion: 2, specificationVersion: "2.7",
+            applicationVersion: "0.2.0", buildNumber: nil, platform: "macOS",
+            capabilities: ["trackpad", "trackpad_unacked_v1"]))
+        model.movePointer(1, 0)
+        XCTAssertEqual(transport.sent.count, 1, "First movement must be sent immediately")
+        for _ in 0..<100 { model.movePointer(1, 0) }
+        model.clickPointer("left")
+        XCTAssertEqual(transport.sent.count, 1)
+        transport.pendingCompletion?(.success(()))
+        XCTAssertEqual(transport.sent.map(\.payload.action), ["move", "move"])
+        XCTAssertEqual(transport.sent[1].payload.x, 100)
+        transport.pendingCompletion?(.success(()))
+        XCTAssertEqual(transport.sent.map(\.payload.action), ["move", "move", "click"])
+    }
+
     @MainActor func testPendingPointerMovementPrecedesClick() async throws {
         let transport = FakeTransport()
         let session = SessionManager(transport: transport, scheduler: FakeScheduler(), logger: RecordingLogger())
