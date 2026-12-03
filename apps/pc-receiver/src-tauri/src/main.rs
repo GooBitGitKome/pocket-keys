@@ -21,7 +21,7 @@ use btleplug::{
     api::{Central, Manager as _, Peripheral as _, ScanFilter, WriteType},
     platform::{Adapter, Manager},
 };
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use pocket_keys_receiver_core::{
     RX_UUID, SERVICE_UUID, STATUS_UUID, TX_UUID, processor::Processor,
 };
@@ -127,6 +127,8 @@ unsafe extern "C" {
     fn pk_remove_power_notifications();
     fn pk_install_sleep_notifications() -> i32;
     fn pk_remove_sleep_notifications();
+    fn pk_activity_begin();
+    fn pk_activity_end();
     fn pk_bluetooth_authorization() -> i32;
     fn pk_request_accessibility_permission() -> i32;
 }
@@ -808,6 +810,26 @@ async fn connected_session(
     result
 }
 
+/// Keeps macOS from throttling the hidden receiver while a session is active.
+struct InputActivity;
+impl InputActivity {
+    fn begin() -> Self {
+        #[cfg(target_os = "macos")]
+        unsafe {
+            pk_activity_begin();
+        }
+        Self
+    }
+}
+impl Drop for InputActivity {
+    fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        unsafe {
+            pk_activity_end();
+        }
+    }
+}
+
 async fn active_session(
     app: &tauri::AppHandle,
     shared: &Shared,
@@ -820,6 +842,7 @@ async fn active_session(
     mut notifications: impl futures::Stream<Item = btleplug::api::ValueNotification> + Unpin,
     process_started: Instant,
 ) -> Result<(), &'static str> {
+    let _activity = InputActivity::begin();
     let hello = serde_json::json!({"type":"hello","version":2,"protocol_version":2,
         "specification_version":"2.7","application_version":env!("CARGO_PKG_VERSION"),"platform":if cfg!(target_os="macos") {"macOS"} else {"Windows"},
         "capabilities":["sender_info","office_shortcuts","trackpad","trackpad_unacked_v1","trackpad_drag_v1","trackpad_double_click_v1"]});
@@ -863,41 +886,53 @@ async fn active_session(
                 if shared.quitting.load(Ordering::SeqCst) || shared.suspended.load(Ordering::SeqCst) || !shared.status.lock().expect("status lock").auto_reconnect { break; }
             }
             item = notifications.next() => {
-                let Some(item) = item else { break; };
-                if item.uuid != tx { continue; }
-                let processing_started = Instant::now();
-                if let Some(ack) = processor.receive(&item.value, process_started.elapsed().as_millis() as u64) {
-                    let processing_ms = processing_started.elapsed().as_millis() as u64;
-                    let frame_assembly_ms = processor.take_last_frame_assembly_ms();
-                    let input_timing = processor.input().take_last_timing();
-                    let detail = match ack.get("error").and_then(|value| value.as_str()) {
-                        Some("CLIPBOARD_READ_FAILED") => input::clipboard_read_failure_detail(),
-                        Some("CLIPBOARD_WRITE_FAILED") => "クリップボードへ本文を書き込めません",
-                        Some("PASTE_FAILED") => "貼り付け操作を送れません",
-                        Some("INPUT_FAILED") => "入力先と権限を確認してください",
-                        Some(_) => "受信データを処理できません",
-                        None => "iPhoneからの通信を待っています",
-                    };
-                    let status_started = Instant::now();
-                    update(app, shared, "connected", detail);
-                    let status_ms = status_started.elapsed().as_millis() as u64;
-                    let result = serde_json::to_vec(&ack).map_err(|_| "ACKを作成できません")?;
-                    let ack_started = Instant::now();
-                    device.write(&status_char, &result, WriteType::WithResponse).await.map_err(|_| "ACKを送れません")?;
-                    let timing = InputTimingSnapshot {
-                        message_id: ack.get("id").and_then(|value| value.as_str()).map(str::to_owned),
-                        frame_assembly_ms,
-                        processing_ms,
-                        dispatch_ms: input_timing.map(|value| value.dispatch_ms),
-                        input_ms: input_timing.map(|value| value.input_ms),
-                        status_ms,
-                        ack_write_ms: ack_started.elapsed().as_millis() as u64,
-                    };
-                    let mut status = shared.status.lock().expect("status lock");
-                    push_input_timing(&mut status.input_timings, timing);
-                    // The next ordinary status update or menu open includes this sample.
-                    // Avoid an extra UI event on every input.
+                let Some(first) = item else { break; };
+                // Drain frames that are already waiting, merging movement, before
+                // executing it. btleplug silently drops the oldest of 16 otherwise.
+                let mut next = Some(first);
+                let mut drained = 0;
+                while let Some(item) = next.take() {
+                    drained += 1;
+                    if item.uuid == tx {
+                        let processing_started = Instant::now();
+                        if let Some(ack) = processor.receive_queued(&item.value, process_started.elapsed().as_millis() as u64) {
+                            let processing_ms = processing_started.elapsed().as_millis() as u64;
+                            let frame_assembly_ms = processor.take_last_frame_assembly_ms();
+                            let input_timing = processor.input().take_last_timing();
+                            let detail = match ack.get("error").and_then(|value| value.as_str()) {
+                                Some("CLIPBOARD_READ_FAILED") => input::clipboard_read_failure_detail(),
+                                Some("CLIPBOARD_WRITE_FAILED") => "クリップボードへ本文を書き込めません",
+                                Some("PASTE_FAILED") => "貼り付け操作を送れません",
+                                Some("INPUT_FAILED") => "入力先と権限を確認してください",
+                                Some(_) => "受信データを処理できません",
+                                None => "iPhoneからの通信を待っています",
+                            };
+                            let status_started = Instant::now();
+                            update(app, shared, "connected", detail);
+                            let status_ms = status_started.elapsed().as_millis() as u64;
+                            let result = serde_json::to_vec(&ack).map_err(|_| "ACKを作成できません")?;
+                            let ack_started = Instant::now();
+                            device.write(&status_char, &result, WriteType::WithResponse).await.map_err(|_| "ACKを送れません")?;
+                            let timing = InputTimingSnapshot {
+                                message_id: ack.get("id").and_then(|value| value.as_str()).map(str::to_owned),
+                                frame_assembly_ms,
+                                processing_ms,
+                                dispatch_ms: input_timing.map(|value| value.dispatch_ms),
+                                input_ms: input_timing.map(|value| value.input_ms),
+                                status_ms,
+                                ack_write_ms: ack_started.elapsed().as_millis() as u64,
+                            };
+                            let mut status = shared.status.lock().expect("status lock");
+                            push_input_timing(&mut status.input_timings, timing);
+                            // The next ordinary status update or menu open includes this sample.
+                            // Avoid an extra UI event on every input.
+                        }
+                    }
+                    if drained < 64 {
+                        next = notifications.next().now_or_never().flatten();
+                    }
                 }
+                processor.flush_pointer();
             }
         }
         if !device.is_connected().await.unwrap_or(false) {
