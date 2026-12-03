@@ -4,6 +4,8 @@ This file records changes to the source line. Entries under **Unreleased** are n
 
 ## [Unreleased]
 
+- Experiment with immediate pointer movement and scroll sending, coalescing pending deltas while transport is busy; physical latency, throughput, and battery impact remain to be measured.
+
 ### Fixed
 
 - Merge unacknowledged pointer movement and scrolling already waiting in the Receiver, skip empty scroll axes, and prevent macOS App Nap and timer coalescing while an iPhone session is active. Click and drag ordering and the BLE protocol are unchanged. Physical latency and the effect on slowdown over time remain to be measured.

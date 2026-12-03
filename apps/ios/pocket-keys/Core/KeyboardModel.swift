@@ -61,7 +61,6 @@ import Combine
         session.receiverVersion?.capabilities?.contains("trackpad_drag_v1") == true
     }
     private var pointerInFlight = false
-    private var pointerFlushScheduled = false
     var onClipboardInsert: ((ClipboardTextMessage) -> Void)?
     var experimentEventHandler: ((String, String, UUID?, [String: String]) -> Void)?
 
@@ -161,17 +160,9 @@ import Combine
         } else if pendingPointer.count < 32 {
             pendingPointer.append((action, min(10000, max(-10000, dx)), min(10000, max(-10000, dy))))
         }
-        schedulePointerFlush()
-    }
-    private func schedulePointerFlush() {
-        guard !pointerFlushScheduled, !pointerInFlight, !pendingPointer.isEmpty else { return }
-        pointerFlushScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) { [weak self] in
-            Task { @MainActor in self?.flushPointerNow() }
-        }
+        flushPointerNow()
     }
     private func flushPointerNow() {
-        pointerFlushScheduled = false
         guard !pointerInFlight, !pendingPointer.isEmpty else { return }
         guard session.supportsTrackpad, session.connectionState == .connected, !isTextSending else {
             pendingPointer.removeAll(); return
@@ -217,7 +208,7 @@ import Combine
                 self.notice = error.localizedDescription
                 if self.dragging && item.action != "dragEnd" { self.endDrag() }
             } else {
-                self.schedulePointerFlush()
+                self.flushPointerNow()
             }
         }
     }
