@@ -10,10 +10,10 @@ The project uses 0.x.y application versions until the formal 1.0.0 release. The 
 
 | Field | Meaning | Current source declaration |
 |---|---|---|
-| Application version | Sender and Receiver product version | 0.1.0 |
+| Application version | Sender and Receiver product version | 0.2.0 |
 | Specification version | Documented behavior revision, separate from SemVer | 2.7 |
 | BLE protocol version | Wire compatibility integer | 2 |
-| iOS build | Monotonically increasing iOS build identifier | 7 |
+| iOS build | Monotonically increasing iOS build identifier | 8 |
 
 ## Authoritative files
 

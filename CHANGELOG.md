@@ -4,7 +4,9 @@ This file records changes to the source line. Entries under **Unreleased** are n
 
 ## [Unreleased]
 
-Current source metadata declares app version `0.1.0`, specification `2.7`, protocol `2`, and iOS build `7`. The v0.1.0 tag identifies the prototype baseline; publication is a separate decision.
+## [0.2.0] - 2026-12-03
+
+Current source metadata declares app version `0.2.0`, specification `2.7`, protocol `2`, and iOS build `8`. The v0.1.0 tag identifies the prototype baseline; publication is a separate decision.
 
 ### Breaking changes
 

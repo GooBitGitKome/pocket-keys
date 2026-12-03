@@ -1,6 +1,6 @@
 # Current Software Specification
 
-**Status:** source verified as of 2026-10-30. The source declares app version 0.1.0, software specification version 2.7, protocol version 2, and the separate Experiment Mode version 2.4. Experiment Mode 2.4 is an unreleased feature label, not an application or protocol version. The v0.1.0 baseline marks the starting point of the version sequence; the prototype remains in progress; no published release is verified. Historical change proposals are indexed in [docs/README.md](README.md); this document describes current code and takes precedence for the behavior of this checkout.
+**Status:** source verified as of 2026-10-30. The source declares app version 0.2.0, software specification version 2.7, protocol version 2, and the separate Experiment Mode version 2.4. Experiment Mode 2.4 is an unreleased feature label, not an application or protocol version. The v0.1.0 baseline marks the starting point of the version sequence; the prototype remains in progress; no published release is verified. Historical change proposals are indexed in [docs/README.md](README.md); this document describes current code and takes precedence for the behavior of this checkout.
 
 ## Purpose and users
 

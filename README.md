@@ -21,7 +21,7 @@ The iPhone's Experiment Mode entry is hidden. Historical iPhone records remain o
 
 Windows x64 and Apple Silicon Mac installers are in preparation; signing, clean-machine installation, and accessibility verification remain pending. See the [distribution requirements](docs/requirements/pc-receiver-distribution.md).
 
-The source declares app version 0.1.0, specification 2.7, and BLE protocol 2. The v0.1.0 baseline marks the starting point of the version sequence; the prototype remains in progress; no published distribution is verified. The user confirmed iPhone–Mac sending and receiving after a macOS thread fix; broader macOS input regression, native Windows behavior, and long-term BLE/power behavior remain unverified. See [versioning](docs/versioning.md) and the [documentation guide](docs/README.md).
+The source declares app version 0.2.0, specification 2.7, and BLE protocol 2. The v0.1.0 baseline marks the starting point of the version sequence; the prototype remains in progress; no published distribution is verified. The user confirmed iPhone–Mac sending and receiving after a macOS thread fix; broader macOS input regression, native Windows behavior, and long-term BLE/power behavior remain unverified. See [versioning](docs/versioning.md) and the [documentation guide](docs/README.md).
 
 ## Quick start from source
 
