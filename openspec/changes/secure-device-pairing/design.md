@@ -32,6 +32,13 @@ The Receiver currently scans and connects automatically, subscribes to TX and se
 - All protected traffic, including ACKs and unacknowledged pointer updates, needs session-specific authenticated encryption and replay handling. Define ordering, loss, nonce allocation, retransmission and rekey behavior before choosing integration with existing queues. Do not infer security from application message IDs or BLE link encryption.
 - Review gates: independent security review of protocol composition, comparison binding, confirmation and crash recovery; test downgrade, active MITM, concurrent/restarted attempts, modified/replayed ciphertext and storage failure. Record reviewer, version and findings; a draft is not review approval.
 
+## Protocol candidate findings
+
+- [Snow](https://github.com/mcginty/snow) implements Noise revision 34 and offers MIT or Apache-2.0 licensing; its maintainers link a 2024 audit. That audit is not approval of this application's pairing, FFI, transport or selected dependencies. Exact release and advisories remain to be reviewed.
+- [Noise revision 34](https://noiseprotocol.org/noise.html) limits each message to 65,535 bytes including authentication overhead. Existing protocol 2 permits a 262,144-byte reassembled message. A Noise-based design must define authenticated segmentation, bounded reassembly and failure semantics without silently lowering the existing message limit.
+- Noise's post-handshake hash supports channel binding, but the specification does not by itself define this application's short-code verification, user approval, or crash-safe registration. A complete construction still needs independent review before selection.
+- The installed `rustup target list --installed` command failed with `Bad CPU type in executable`; installed Rust iOS targets and shared-core cross-compilation were not established. No toolchain installation was attempted. No Windows host was observed in this investigation.
+
 ## Risks / Trade-offs
 
 - A comparison code requires accessible presentation and correct user comparison; choose its length, attempt limits and expiry based on a documented attack model and review.
