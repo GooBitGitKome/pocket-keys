@@ -126,6 +126,8 @@ Current source metadata declares app version `0.2.0`, specification `2.7`, proto
 
 ### Fixed
 
+- Experiment with requiring BLE encryption for iPhone notifications and writes to trigger standard OS pairing. Physical pairing, reconnect, and existing Receiver compatibility remain unverified.
+
 - Wait two seconds after a matching macOS BLE advertisement before the Rust Receiver connects, including for pinned peers. After a macOS BLE link timeout, cap retry wait at 15 seconds during the first ten disconnected minutes; preserve power-aware backoff for scans without a match and Windows. Physical reliability and power impact remain unverified.
 
 - Avoid clearing CoreBluetooth peripheral handles before every macOS Rust Receiver scan. Repeated clearing requested asynchronous connection cancellation that could overlap a later connect attempt. Candidate matching now requires an advertisement observed during the current scan, or properties of a newly discovered handle. Windows, iPhone, and protocol behavior are unchanged; physical reconnect improvement is pending verification.

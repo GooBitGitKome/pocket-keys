@@ -61,6 +61,7 @@ The iPhone entry and study prompts are hidden in the current build. Existing pro
 ## Wire protocol and compatibility
 
 - iPhone is the BLE Peripheral; PC is the Central. The GATT service and TX/RX/status characteristic UUIDs and message definitions are documented in [protocol-v2.md](protocol-v2.md).
+- Pairing investigation branch: iPhone TX subscriptions and RX/status writes require an encrypted BLE link. OS pairing, reconnect, and compatibility with existing Mac/Windows Receivers are unverified on physical devices; this experiment can prevent connections.
 - Protocol version is integer `2`. Historical study messages remain defined but are unsupported by the Rust Receiver. Current ordinary messages include `text`, `command`, `keyCombination`, and capability-gated pointer operations. The `clipboardRequest` / `clipboardText` exchange remains defined by protocol v2 but the receiver does not advertise `clipboard_transfer`; PC clipboard retrieval is deferred. Sender/receiver version information is exchanged separately.
 - Messages are JSON UTF-8 framed with the binary `V2` chunk header. Maximum reassembled message size is 262,144 bytes. The receiver bounds incomplete assemblies and expires them.
 - Receivers advertising `trackpad_drag_v1` accept acknowledged drag start and end actions. The Receiver releases held input on disconnect. After an acknowledged explicit drop, the iPhone presents copy, cut, paste, and right-click choices in a separate sheet with large, vertically stacked buttons; closing it sends no action.

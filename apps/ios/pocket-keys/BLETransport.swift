@@ -78,9 +78,9 @@ import Foundation
     private func clearControl() { controlFrames.removeAll(); nextControlFrame = 0 }
     private func setup(_ manager: CBPeripheralManager) {
         manager.removeAllServices()
-        let tx = CBMutableCharacteristic(type: Self.txUUID, properties: [.notify], value: nil, permissions: [])
-        let rx = CBMutableCharacteristic(type: Self.rxUUID, properties: [.write], value: nil, permissions: [.writeable])
-        let status = CBMutableCharacteristic(type: Self.statusUUID, properties: [.write], value: nil, permissions: [.writeable])
+        let tx = CBMutableCharacteristic(type: Self.txUUID, properties: [.notify, .notifyEncryptionRequired], value: nil, permissions: [])
+        let rx = CBMutableCharacteristic(type: Self.rxUUID, properties: [.write], value: nil, permissions: [.writeable, .writeEncryptionRequired])
+        let status = CBMutableCharacteristic(type: Self.statusUUID, properties: [.write], value: nil, permissions: [.writeable, .writeEncryptionRequired])
         self.tx = tx
         let service = CBMutableService(type: Self.serviceUUID, primary: true)
         service.characteristics = [tx, rx, status]; manager.add(service)
