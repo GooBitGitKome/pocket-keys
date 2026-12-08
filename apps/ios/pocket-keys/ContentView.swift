@@ -250,21 +250,13 @@ import SwiftUI
         .accessibilityHint("右へスワイプするとテンプレートページへ移動します")
     }
 
-    private func editorHeight(availableHeight: CGFloat) -> CGFloat {
-        let lines = model.text.split(separator: "\n", omittingEmptySubsequences: false)
-            .reduce(0) { $0 + max(1, ($1.count + 24) / 25) }
-        let initialHeight = max(120, availableHeight)
-        let contentHeight = CGFloat(lines) * 25 + 24
-        return max(initialHeight, contentHeight)
-    }
-
     private func editorView(availableHeight: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
             SelectionTextView(text: $model.text, selectedRange: $selectedRange, selectionHead: $selectionHead,
                               isFocused: Binding(get: { inputFocused }, set: { inputFocused = $0 }),
                               isSending: model.isTextSending,
                               onEmptyKey: { model.sendEmptyEditorKey($0) })
-                .frame(height: editorHeight(availableHeight: availableHeight)).padding(4).disabled(model.experimentInputBlocked)
+                .frame(height: max(120, availableHeight)).padding(4).disabled(model.experimentInputBlocked)
                 .accessibilityLabel("PCへ送信する文章").accessibilityFocused($editorAccessibilityFocused)
             if model.text.isEmpty {
                 Text("ここに文章を入力してください\n音声入力も標準キーボードから使えます")
