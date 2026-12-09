@@ -5,6 +5,7 @@ This file records changes to the source line. Entries under **Unreleased** are n
 ## [Unreleased]
 
 - Experiment with immediate pointer movement and scroll sending, coalescing pending deltas while transport is busy; physical latency, throughput, and battery impact remain to be measured.
+- Add an opt-in macOS BLE diagnostic that subscribes to a user-selected iPhone's notifications without sending input, to investigate OS pairing behavior. It does not authenticate the peer.
 
 ### Fixed
 

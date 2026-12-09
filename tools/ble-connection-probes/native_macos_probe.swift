@@ -1,4 +1,4 @@
-// Minimal CoreBluetooth Central probe. No GATT writes, subscriptions, or PC input.
+// CoreBluetooth Central probe. Optional notification subscription; no GATT writes or PC input.
 import CoreBluetooth
 import Darwin
 import Foundation
@@ -17,13 +17,15 @@ final class Probe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     private let callbackQueue: DispatchQueue
     private let scanOnly: Bool
     private let peerID: UUID?
+    private let subscribe: Bool
     private var succeeded = false
     private let started = ProcessInfo.processInfo.systemUptime
 
-    init(backgroundQueue: Bool, scanOnly: Bool, peerID: UUID?) {
+    init(backgroundQueue: Bool, scanOnly: Bool, peerID: UUID?, subscribe: Bool) {
         callbackQueue = backgroundQueue ? DispatchQueue(label: "pocketkeys.probe.corebluetooth") : .main
         self.scanOnly = scanOnly
         self.peerID = peerID
+        self.subscribe = subscribe
         super.init()
         manager = CBCentralManager(delegate: self, queue: callbackQueue)
         timeout(10) { [weak self] in
@@ -148,10 +150,37 @@ final class Probe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             phase("characteristics_error", "domain=\(error.domain) code=\(error.code)")
         } else if required.isSubset(of: Set(service.characteristics?.map(\.uuid) ?? [])) {
             phase("services_ready")
+            if subscribe, let tx = service.characteristics?.first(where: { $0.uuid == CBUUID(string: "B8300002-8AEE-4B2C-9DA7-50E441934D31") }) {
+                phase("subscribe_start")
+                peripheral.setNotifyValue(true, for: tx)
+                timeout(60) { [weak self] in
+                    self?.phase("subscribe_timeout")
+                    self?.disconnect(peripheral)
+                }
+                return
+            }
             succeeded = true
         } else {
             phase("required_gatt_missing")
         }
+        disconnect(peripheral)
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic,
+                    error: Error?) {
+        timer?.cancel()
+        if let error = error as NSError? {
+            phase("subscribe_error", "domain=\(error.domain) code=\(error.code)")
+        } else if characteristic.isNotifying {
+            phase("subscribe_ready")
+            succeeded = true
+        } else {
+            phase("subscribe_not_enabled")
+        }
+        disconnect(peripheral)
+    }
+
+    private func disconnect(_ peripheral: CBPeripheral) {
         manager.cancelPeripheralConnection(peripheral)
         timeout(5) { [weak self] in
             self?.phase("cancel_callback_timeout")
@@ -179,13 +208,15 @@ if let index = arguments.firstIndex(of: "--peer") {
     peerID = parsed
     arguments.removeSubrange(index...index + 1)
 }
-guard arguments.allSatisfy({ $0 == "--background-queue" || $0 == "--scan-only" })
-        && Set(arguments).count == arguments.count else {
-    fputs("usage: swift native_macos_probe.swift [--background-queue] [--scan-only] [--peer UUID]\n", stderr)
+guard arguments.allSatisfy({ $0 == "--background-queue" || $0 == "--scan-only" || $0 == "--subscribe" })
+        && Set(arguments).count == arguments.count
+        && (!arguments.contains("--subscribe") || (peerID != nil && !arguments.contains("--scan-only"))) else {
+    fputs("usage: swift native_macos_probe.swift [--background-queue] [--scan-only] [--peer UUID] [--subscribe with --peer]\n", stderr)
     exit(2)
 }
 let probe = Probe(backgroundQueue: arguments.contains("--background-queue"),
-                  scanOnly: arguments.contains("--scan-only"), peerID: peerID)
+                  scanOnly: arguments.contains("--scan-only"), peerID: peerID,
+                  subscribe: arguments.contains("--subscribe"))
 let keepAlive = Port()
 RunLoop.main.add(keepAlive, forMode: .default)
 withExtendedLifetime((probe, keepAlive)) { RunLoop.main.run() }
