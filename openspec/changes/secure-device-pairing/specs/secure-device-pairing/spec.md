@@ -8,15 +8,19 @@ Establish an explicitly approved, authenticated relationship between one iPhone 
 
 ### Requirement: Explicit single-peer registration
 
-Each device SHALL allow at most one registered peer. An unregistered Receiver SHALL NOT automatically connect for ordinary use; registration SHALL require an explicit user action, candidate selection, and approval on both devices after comparison of a session-bound verification code.
+Each device SHALL allow at most one registered peer. An unregistered Receiver SHALL NOT automatically connect for ordinary use; registration SHALL require explicit initiation and candidate selection, a fresh random PIN displayed on the PC and entered on the iPhone, and authenticated key confirmation on both devices using a password-authenticated key exchange. The PIN SHALL NOT be transmitted in plaintext or retained after registration.
 
 #### Scenario: Successful registration
-- **WHEN** both users approve matching verification codes before the registration expires
+- **WHEN** the user enters the PC's PIN on the iPhone and both peers complete authenticated key confirmation before registration expires
 - **THEN** both devices register the verified peer only after authenticated confirmation and enable an authenticated session
 
 #### Scenario: Registration rejected or interrupted
-- **WHEN** a code differs, either user rejects, the registration expires, or communication is interrupted before completion
+- **WHEN** the PIN is incorrect, either user cancels, registration expires, or communication is interrupted before completion
 - **THEN** ordinary input remains disabled and incomplete registration is not treated as trusted
+
+#### Scenario: PIN guessing attempts
+- **WHEN** registration attempts exceed the specified limit or the PIN expires
+- **THEN** the PIN is invalidated and a new explicit registration is required; the limit applies across disconnects and restarts
 
 #### Scenario: Another device is registered
 - **WHEN** a user wishes to register another peer

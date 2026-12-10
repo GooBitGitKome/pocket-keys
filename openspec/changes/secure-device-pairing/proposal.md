@@ -6,7 +6,7 @@ Automatic BLE connection and identifier pinning do not establish an authenticate
 
 ## What Changes
 
-- Require explicit initial registration and confirmation on both devices; allow one registered peer per device.
+- Require explicit initial registration: the PC displays a fresh random PIN for entry on the iPhone, with a PAKE-based exchange and confirmation on both devices; allow one registered peer per device.
 - Authenticate every reconnection and protect subsequent messages; reject input and connected status before authentication.
 - Support explicit revocation and recovery when only one side retains registration.
 - Investigate iOS, macOS and Windows interoperability, secure key storage, accessibility and physical BLE behavior before selecting cryptographic implementation.
