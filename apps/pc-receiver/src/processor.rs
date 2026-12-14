@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{
     framing::ChunkAssembler,
-    message::{ack, decode, sender_info, Message},
+    message::{ack, decode, sender_info, uuid_token, Message},
 };
 
 pub trait InputSink {
@@ -81,7 +81,7 @@ impl<I: InputSink> Processor<I> {
             }
             return None;
         }
-        let message = match decode(&bytes, token) {
+        let message = match decode(bytes, token) {
             Ok(m) => m,
             Err(e) => return e.id.as_deref().map(|id| ack(id, Some(e.code))),
         };

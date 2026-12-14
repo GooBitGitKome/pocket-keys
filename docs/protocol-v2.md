@@ -121,11 +121,30 @@ CPaceの識別子は `id_a="pc"`、`id_b="ios"`、追加文脈 `pocketkeys-pairi
 
 暗号化レコード：平文 = ヘッダ（`record_seq` u32、`seg_index` u16、`seg_total` u16、big endian）＋JSON断片。1レコードの平文は最大65,519 bytes（Noise上限65,535から認証タグ16を引く）からヘッダ8 bytesを除いた65,511 bytes。262,144 bytesのJSONは5レコードに分け、受信側は全断片を検証してから結合する。上限は下げない。
 
-BLE上の分割：暗号文レコードをiPhone→PCはTX通知、PC→iPhoneはRX/Status書き込みで送る。外側の分割ヘッダは `E2`（2 bytes）＋`record_seq`の下位16 bits（u16）＋`chunk_index`（u16）＋`total_chunks`（u16）。平文のV2チャンク（`V2`）は登録後の接続では受け付けない。
+BLE上の分割：暗号文レコードをiPhone→PCはTX通知、PC→iPhoneはRX書き込み（1フレーム512 bytes以下）で送る。Statusは登録後の接続では使わない。外側の分割ヘッダは `E2`（2 bytes）＋`record_seq`の下位16 bits（u16）＋`chunk_index`（u16）＋`total_chunks`（u16）。平文のV2チャンク（`V2`）は登録後の接続では受け付けない。
 
-順序とリプレイ：Noise transportのnonceは暗黙の連番で、GATTの通知・応答付き書き込みは1接続内で順序が保たれる前提に依存する。PC→iPhoneはRXとStatusの2特性を使うため、PCは前の書き込み応答を待ってから次のレコードを書き、両特性で1つの送信順序を共有する。復号失敗（改ざん・欠落・順序違い・再送された暗号文）はその接続を即座に終了し、次の接続で新しいKKハンドシェイクを行う。接続ごとに新しい一時鍵を使うため、過去の接続の暗号文は再利用できない。アプリケーションの再送は同じメッセージUUIDを新しいレコードとして暗号化し直し、重複判定は従来どおり復号後のUUIDで行う。
+順序とリプレイ：Noise transportのnonceは暗黙の連番で、GATTの通知・応答付き書き込みは1接続内で順序が保たれる前提に依存する。PCは前の書き込み応答を待ってから次のフレームを書く。復号失敗（改ざん・欠落・順序違い・再送された暗号文）はその接続を即座に終了し、次の接続で新しいKKハンドシェイクを行う。接続ごとに新しい一時鍵を使うため、過去の接続の暗号文は再利用できない。アプリケーションの再送は同じメッセージUUIDを新しいレコードとして暗号化し直し、重複判定は従来どおり復号後のUUIDで行う。
 
 2026-12-14の一時試作（Mac上のプロセス内、BLEなし）で確認した事項：KKハンドシェイク成立、平文最大65,519 bytesでの暗号化・復号、65,520 bytesの拒否、順序違いの暗号文の拒否、別のPC鍵を登録したiPhone側でのハンドシェイク失敗。
+
+### 送受信の形式（実装の基準）
+
+認証前のPC→iPhoneはRXへのJSON書き込み（512 bytes以下）。iPhoneは先頭が `{` ならJSON、`E2` なら暗号化フレームとして扱う。認証前のiPhone→PCはTXのV2チャンクで、JSONに `id`（UUID）を含める。バイナリ値はパディングなしbase64url。全JSONに `"pairing_version":1`。
+
+| 方向 | JSON |
+|---|---|
+| PC→iPhone | `{"type":"pair_start","pairing_version":1,"cpace":…}`（48 bytes） |
+| iPhone→PC | `{"id":…,"type":"pair_cpace","pairing_version":1,"cpace":…,"tag":…}`（48＋64 bytes） |
+| PC→iPhone | `{"type":"pair_confirm","pairing_version":1,"tag":…}` |
+| PC→iPhone | `{"type":"pair_noise","pairing_version":1,"noise":…}`（XXpsk3 1・3通目） |
+| iPhone→PC | `{"id":…,"type":"pair_noise","pairing_version":1,"noise":…}`（2通目） |
+| PC→iPhone | `{"type":"session_start","pairing_version":1,"noise":…}`（KK 1通目） |
+| iPhone→PC | `{"id":…,"type":"session_accept","pairing_version":1,"noise":…}`（KK 2通目） |
+| 双方 | `pair_abort`（`reason`: `cancelled`／`expired`／`failed`／`busy`） |
+
+暗号化後のJSON（`E2` フレーム内のNoiseレコード）：PC→iPhoneは `pair_commit`・`pair_recover`（`transaction`）、`hello`（従来と同じ内容）、`ack`、`unpair`。iPhone→PCは `pair_committed`・`pair_recovered`（`transaction`）、`senderInfo`、通常メッセージ、`unpair`。PCは暗号化された `hello` を送るまで入力を処理せず、iPhoneは暗号化された `hello` を受けて初めて接続済みにする。
+
+`E2` の記録カウンタは方向ごとに0から始め、接続ごとにリセットする。
 
 ### 登録の確定と復旧（草案）
 
@@ -134,6 +153,7 @@ BLE上の分割：暗号文レコードをiPhone→PCはTX通知、PC→iPhone�
 1. XXpsk3完了後、双方が仮登録を保存する。
 2. PCは `pair_commit` を送る。iPhoneは受信後に登録済みを保存してから `pair_committed` を返す。
 3. PCは `pair_committed` を受けて登録済みを保存する。PCが先に登録済みになる順序は存在しない。
+4. 確定後、PCは接続を切り、通常の登録後接続（KK）で接続し直す。
 
 | 中断した時点 | 状態 | 扱い |
 |---|---|---|

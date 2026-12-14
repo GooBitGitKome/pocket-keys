@@ -4,7 +4,7 @@ This file records changes to the source line. Entries under **Unreleased** are n
 
 ## [Unreleased]
 
-- **Breaking (temporary):** Disable PocketKeys connections and all text, key, and pointer input from the iPhone until secure device pairing is implemented. The Receiver no longer scans or connects, and the iPhone rejects the Receiver's hello. Physical keyboards and other PC input are unaffected.
+- **Breaking:** Require registering one iPhone with a 6-digit PIN (valid 5 minutes, 5 attempts) shown by the Receiver before any connection. Registration uses CPace and Noise; afterwards every message, including ACKs, is encrypted and authenticated, and unregistered or legacy iPhones cannot send input. Keys are kept in the macOS Keychain or Windows Credential Manager. The previous "pin connected device" option is removed and existing pins are not converted. Physical keyboards and other PC input are unaffected. Draft construction, not independently reviewed; Windows untested.
 - Experiment with immediate pointer movement and scroll sending, coalescing pending deltas while transport is busy; physical latency, throughput, and battery impact remain to be measured.
 - Add an opt-in macOS BLE diagnostic that subscribes to a user-selected iPhone's notifications without sending input, to investigate OS pairing behavior. It does not authenticate the peer.
 

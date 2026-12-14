@@ -18,7 +18,7 @@ use std::collections::HashSet;
 #[cfg(target_os = "macos")]
 use btleplug::{api::CentralEvent, platform::Peripheral};
 use btleplug::{
-    api::{Central, Manager as _, Peripheral as _, ScanFilter, WriteType},
+    api::{Central, Manager as _, Peripheral as _, ScanFilter},
     platform::{Adapter, Manager},
 };
 use futures::{FutureExt, StreamExt};
@@ -31,12 +31,24 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+mod credentials;
 mod input;
 mod power;
+mod secure_link;
+use credentials::Credentials;
 use input::DesktopInput;
+use pocket_keys_receiver_core::{
+    pairing::{MAX_PIN_ATTEMPTS, Pin, PinRejected, PinWindow, Registration},
+    secure::StaticKeys,
+};
+use secure_link::Link;
+use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
-/// Shown while no peer has completed device pairing; connection and input stay disabled.
-const PAIRING_REQUIRED: &str = "ペアリング機能が完成するまで接続と入力を無効にしています";
+/// Shown while no iPhone is registered; connection and input stay disabled.
+const REGISTRATION_REQUIRED: &str = "iPhoneを登録すると接続できます";
+const CREDENTIALS_UNAVAILABLE: &str = "鍵を読み込めません。アプリを再起動してください";
+const PAIRING_CANCELLED: &str = "登録を取り消しました";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,8 +60,8 @@ struct Snapshot {
     auto_reconnect: bool,
     input_ready: bool,
     autostart: bool,
-    peer_pinned: bool,
-    can_pin_peer: bool,
+    registration: &'static str,
+    pairing: Option<PairingView>,
     connection_timings: Vec<ConnectionTiming>,
     input_timings: Vec<InputTimingSnapshot>,
 }
@@ -109,6 +121,39 @@ struct ConnectionTiming {
     elapsed_ms: u64,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Candidate {
+    id: String,
+    name: String,
+    rssi: Option<i16>,
+}
+
+/// Pairing progress shown in the menu. The PIN appears only here, never in logs.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PairingView {
+    phase: &'static str,
+    candidates: Vec<Candidate>,
+    pin: Option<String>,
+    remaining_attempts: u8,
+    expires_in_seconds: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PairingPhase {
+    Scanning,
+    Choosing,
+    Pairing,
+}
+
+struct PairingRequest {
+    phase: PairingPhase,
+    candidates: Vec<Candidate>,
+    chosen: Option<String>,
+    pin: Option<(Pin, PinWindow)>,
+}
+
 struct Shared {
     status: Mutex<Snapshot>,
     wake: Notify,
@@ -117,10 +162,10 @@ struct Shared {
     quitting: AtomicBool,
     suspended: AtomicBool,
     hide_after_connect: AtomicBool,
-    /// Set only by a completed device-pairing authentication; gates every BLE connection.
-    peer_authenticated: AtomicBool,
-    pinned_peer: Mutex<Option<String>>,
-    connected_peer: Mutex<Option<String>>,
+    /// `None` when the OS credential store could not be read; no connection is attempted then.
+    credentials: Mutex<Option<Credentials>>,
+    pairing: Mutex<Option<PairingRequest>>,
+    unpair_requested: AtomicBool,
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -165,14 +210,65 @@ pub extern "C" fn pk_sleep_changed(sleeping: i32) {
 }
 
 fn update(app: &tauri::AppHandle, shared: &Shared, state: &'static str, detail: &'static str) {
+    {
+        let mut status = shared.status.lock().expect("status lock");
+        status.state = state;
+        status.detail = detail;
+        status.input_ready = input::input_ready();
+    }
+    publish(app, shared);
+}
+
+fn views(shared: &Shared) -> (&'static str, Option<PairingView>) {
+    let registration = match shared
+        .credentials
+        .lock()
+        .expect("credentials lock")
+        .as_ref()
+        .map(|c| &c.registration)
+    {
+        None => "unavailable",
+        Some(Registration::None) => "none",
+        Some(Registration::Provisional { .. }) => "provisional",
+        Some(Registration::Registered { .. }) => "registered",
+    };
+    let now = Instant::now();
+    let pairing = shared
+        .pairing
+        .lock()
+        .expect("pairing lock")
+        .as_ref()
+        .map(|request| PairingView {
+            phase: match request.phase {
+                PairingPhase::Scanning => "scanning",
+                PairingPhase::Choosing => "choosing",
+                PairingPhase::Pairing => "pairing",
+            },
+            candidates: request.candidates.clone(),
+            pin: request.pin.as_ref().map(|(pin, _)| pin.as_str().to_owned()),
+            remaining_attempts: request
+                .pin
+                .as_ref()
+                .map_or(MAX_PIN_ATTEMPTS, |(_, window)| window.remaining_attempts()),
+            expires_in_seconds: request
+                .pin
+                .as_ref()
+                .map_or(0, |(_, window)| window.remaining_time(now).as_secs()),
+        });
+    (registration, pairing)
+}
+
+/// Refreshes registration/pairing views and emits the snapshot.
+fn publish(app: &tauri::AppHandle, shared: &Shared) -> Snapshot {
+    let (registration, pairing) = views(shared);
     let mut status = shared.status.lock().expect("status lock");
     status.revision += 1;
-    status.state = state;
-    status.detail = detail;
-    status.input_ready = input::input_ready();
+    status.registration = registration;
+    status.pairing = pairing;
     let snapshot = status.clone();
     drop(status);
-    let _ = app.emit("receiver-status", snapshot);
+    let _ = app.emit("receiver-status", snapshot.clone());
+    snapshot
 }
 
 #[cfg(target_os = "macos")]
@@ -198,7 +294,11 @@ fn record_connection_timing(
 
 #[tauri::command]
 fn get_status(shared: tauri::State<'_, Arc<Shared>>) -> Snapshot {
-    shared.status.lock().expect("status lock").clone()
+    let (registration, pairing) = views(&shared);
+    let mut status = shared.status.lock().expect("status lock");
+    status.registration = registration;
+    status.pairing = pairing;
+    status.clone()
 }
 
 #[derive(Serialize)]
@@ -292,33 +392,6 @@ fn set_autostart(
 }
 
 #[tauri::command]
-fn set_peer_pin(
-    enabled: bool,
-    app: tauri::AppHandle,
-    shared: tauri::State<'_, Arc<Shared>>,
-) -> Result<Snapshot, &'static str> {
-    let peer = if enabled {
-        shared
-            .connected_peer
-            .lock()
-            .expect("peer lock")
-            .clone()
-            .ok_or("接続中の端末がありません")?
-    } else {
-        String::new()
-    };
-    save_peer(&app, &peer)?;
-    *shared.pinned_peer.lock().expect("peer lock") = if enabled { Some(peer) } else { None };
-    let mut status = shared.status.lock().expect("status lock");
-    status.peer_pinned = enabled;
-    status.revision += 1;
-    let snapshot = status.clone();
-    drop(status);
-    let _ = app.emit("receiver-status", snapshot.clone());
-    Ok(snapshot)
-}
-
-#[tauri::command]
 fn reconnect_now(shared: tauri::State<'_, Arc<Shared>>) -> Snapshot {
     let status = shared.status.lock().expect("status lock").clone();
     let waiting = shared.waiting.load(Ordering::SeqCst);
@@ -383,31 +456,6 @@ fn save_auto_reconnect(app: &tauri::AppHandle, enabled: bool) -> Result<(), &'st
     fs::rename(&temporary, &path).map_err(|_| "設定を保存できません")
 }
 
-fn peer_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, &'static str> {
-    app.path()
-        .app_config_dir()
-        .map(|dir| dir.join("receiver-peer"))
-        .map_err(|_| "端末固定を保存できません")
-}
-
-fn load_peer(app: &tauri::AppHandle) -> Option<String> {
-    let value = fs::read_to_string(peer_path(app).ok()?).ok()?;
-    if value.is_empty() || value.len() > 128 || !value.is_ascii() {
-        None
-    } else {
-        Some(value)
-    }
-}
-
-fn save_peer(app: &tauri::AppHandle, peer: &str) -> Result<(), &'static str> {
-    let path = peer_path(app)?;
-    fs::create_dir_all(path.parent().ok_or("端末固定を保存できません")?)
-        .map_err(|_| "端末固定を保存できません")?;
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, peer.as_bytes()).map_err(|_| "端末固定を保存できません")?;
-    fs::rename(&temporary, &path).map_err(|_| "端末固定を保存できません")
-}
-
 #[tauri::command]
 fn hide_menu(app: tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -465,7 +513,6 @@ async fn scan_candidate(
     // before every scan can race the next connect request. Only events observed
     // by this scan may contribute a candidate below.
     let mut events = adapter.events().await.map_err(|_| "スキャンできません")?;
-    let pinned = shared.pinned_peer.lock().expect("peer lock").clone();
     let scan_deadline = tokio::time::Instant::now() + Duration::from_secs(scan_seconds);
     let mut first_match_at = None;
     let mut matches = HashSet::new();
@@ -491,8 +538,7 @@ async fn scan_candidate(
                 match event {
                     Ok(Some(CentralEvent::ServicesAdvertisement { id, services })) => {
                         seen_this_scan.insert(id.clone());
-                        if !services.contains(&service)
-                            || pinned.as_ref().is_some_and(|value| id.to_string() != *value) {
+                        if !services.contains(&service) {
                             continue;
                         }
                         if matches.insert(id) && matches.len() == 1 {
@@ -554,9 +600,6 @@ async fn scan_candidate(
                 .ok()
                 .flatten()
                 .is_some_and(|properties| properties.services.contains(&service))
-                && pinned
-                    .as_ref()
-                    .is_none_or(|value| device.id().to_string() == *value)
             {
                 found.insert(device.id());
             }
@@ -610,7 +653,6 @@ async fn connection(
     let service = Uuid::parse_str(SERVICE_UUID).map_err(|_| "設定エラー")?;
     let tx = Uuid::parse_str(TX_UUID).map_err(|_| "設定エラー")?;
     let rx = Uuid::parse_str(RX_UUID).map_err(|_| "設定エラー")?;
-    let status_id = Uuid::parse_str(STATUS_UUID).map_err(|_| "設定エラー")?;
     #[cfg(target_os = "macos")]
     let attempt_started = Instant::now();
     update(app, shared, "reconnecting", "iPhoneを探しています");
@@ -654,9 +696,6 @@ async fn connection(
             {
                 matches.push(device);
             }
-        }
-        if let Some(pinned) = shared.pinned_peer.lock().expect("peer lock").clone() {
-            matches.retain(|device| device.id().to_string() == pinned);
         }
         if matches.len() > 1 {
             return Err("候補が複数あります。接続先の確認が必要です");
@@ -731,19 +770,7 @@ async fn connection(
         cleanup_link(&device).await?;
         return Ok(false);
     }
-    let result = connected_session(
-        app,
-        shared,
-        processor,
-        &device,
-        tx,
-        rx,
-        status_id,
-        process_started,
-    )
-    .await;
-    *shared.connected_peer.lock().expect("peer lock") = None;
-    shared.status.lock().expect("status lock").can_pin_peer = false;
+    let result = connected_session(app, shared, processor, &device, tx, rx, process_started).await;
     let cleanup = cleanup_link(&device).await;
     processor.disconnect();
     cleanup?;
@@ -764,6 +791,18 @@ async fn cleanup_link(device: &btleplug::platform::Peripheral) -> Result<(), &'s
     Ok(())
 }
 
+fn find_characteristic(
+    device: &btleplug::platform::Peripheral,
+    id: Uuid,
+    missing: &'static str,
+) -> Result<btleplug::api::Characteristic, &'static str> {
+    device
+        .characteristics()
+        .into_iter()
+        .find(|c| c.uuid == id)
+        .ok_or(missing)
+}
+
 async fn connected_session(
     app: &tauri::AppHandle,
     shared: &Shared,
@@ -771,25 +810,10 @@ async fn connected_session(
     device: &btleplug::platform::Peripheral,
     tx: Uuid,
     rx: Uuid,
-    status_id: Uuid,
     process_started: Instant,
 ) -> Result<(), &'static str> {
-    let chars = device.characteristics();
-    let tx_char = chars
-        .iter()
-        .find(|c| c.uuid == tx)
-        .cloned()
-        .ok_or("TXがありません")?;
-    let rx_char = chars
-        .iter()
-        .find(|c| c.uuid == rx)
-        .cloned()
-        .ok_or("RXがありません")?;
-    let status_char = chars
-        .iter()
-        .find(|c| c.uuid == status_id)
-        .cloned()
-        .ok_or("Statusがありません")?;
+    let tx_char = find_characteristic(device, tx, "TXがありません")?;
+    let rx_char = find_characteristic(device, rx, "RXがありません")?;
     let notifications = device
         .notifications()
         .await
@@ -798,19 +822,8 @@ async fn connected_session(
         .subscribe(&tx_char)
         .await
         .map_err(|_| "通知を購読できません")?;
-    let result = active_session(
-        app,
-        shared,
-        processor,
-        device,
-        &tx_char,
-        &rx_char,
-        &status_char,
-        tx,
-        notifications,
-        process_started,
-    )
-    .await;
+    let link = Link::new(device, &rx_char, tx, notifications);
+    let result = active_session(app, shared, processor, link, process_started).await;
     let _ = tokio::time::timeout(Duration::from_secs(5), device.unsubscribe(&tx_char)).await;
     result
 }
@@ -835,40 +848,71 @@ impl Drop for InputActivity {
     }
 }
 
-async fn active_session(
+fn message_type(bytes: &[u8]) -> Option<String> {
+    serde_json::from_slice::<Value>(bytes)
+        .ok()?
+        .get("type")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// Authenticates the registered iPhone with Noise KK, then handles encrypted traffic only.
+async fn active_session<S: futures::Stream<Item = btleplug::api::ValueNotification> + Unpin>(
     app: &tauri::AppHandle,
     shared: &Shared,
     processor: &mut Processor<DesktopInput>,
-    device: &btleplug::platform::Peripheral,
-    _tx_char: &btleplug::api::Characteristic,
-    rx_char: &btleplug::api::Characteristic,
-    status_char: &btleplug::api::Characteristic,
-    tx: Uuid,
-    mut notifications: impl futures::Stream<Item = btleplug::api::ValueNotification> + Unpin,
+    mut link: Link<'_, S>,
     process_started: Instant,
 ) -> Result<(), &'static str> {
-    if !shared.peer_authenticated.load(Ordering::SeqCst) {
-        return Err(PAIRING_REQUIRED);
+    let (peer, recover) = {
+        let guard = shared.credentials.lock().expect("credentials lock");
+        let registration = &guard.as_ref().ok_or(CREDENTIALS_UNAVAILABLE)?.registration;
+        let peer = *registration
+            .connectable_peer(credentials::now())
+            .ok_or(REGISTRATION_REQUIRED)?;
+        let recover = match registration {
+            Registration::Provisional { transaction, .. } => Some(*transaction),
+            _ => None,
+        };
+        (peer, recover)
+    };
+    let keys = own_keys(shared)?;
+    shared.unpair_requested.store(false, Ordering::SeqCst);
+    update(app, shared, "reconnecting", "iPhoneを認証しています");
+    let mut session = secure_link::connect(&mut link, &keys, &peer).await?;
+    drop(keys);
+    if let Some(transaction) = recover {
+        link.send_sealed(
+            &mut session,
+            &json!({"type": "pair_recover", "transaction": secure_link::encode_transaction(&transaction)}),
+        )
+        .await?;
+        let reply = link
+            .expect_sealed(
+                &mut session,
+                "pair_recovered",
+                tokio::time::Instant::now() + Duration::from_secs(10),
+            )
+            .await?;
+        if !secure_link::transaction_matches(&reply, &transaction) {
+            return Err(secure_link::PROTOCOL_ERROR);
+        }
+        change_registration(shared, |registration| {
+            registration
+                .commit(&transaction, credentials::now())
+                .map_err(|_| "登録を確定できません")
+        })?;
     }
     let _activity = InputActivity::begin();
-    let hello = serde_json::json!({"type":"hello","version":2,"protocol_version":2,
+    let hello = json!({"type":"hello","version":2,"protocol_version":2,
         "specification_version":"2.7","application_version":env!("CARGO_PKG_VERSION"),"platform":if cfg!(target_os="macos") {"macOS"} else {"Windows"},
         "capabilities":["sender_info","office_shortcuts","trackpad","trackpad_unacked_v1","trackpad_drag_v1","trackpad_double_click_v1"]});
-    let bytes = serde_json::to_vec(&hello).map_err(|_| "設定エラー")?;
-    device
-        .write(&rx_char, &bytes, WriteType::WithResponse)
-        .await
-        .map_err(|_| "helloを送れません")?;
+    link.send_sealed(&mut session, &hello).await?;
     if shared.quitting.load(Ordering::SeqCst)
         || shared.suspended.load(Ordering::SeqCst)
         || !shared.status.lock().expect("status lock").auto_reconnect
     {
         return Ok(());
-    }
-    *shared.connected_peer.lock().expect("peer lock") = Some(device.id().to_string());
-    {
-        let mut status = shared.status.lock().expect("status lock");
-        status.can_pin_peer = true;
     }
     update(app, shared, "connected", "iPhoneからの通信を待っています");
     let mut hide_at = (shared.hide_after_connect.load(Ordering::SeqCst) && input::input_ready())
@@ -891,9 +935,13 @@ async fn active_session(
                 }
             }
             _ = shared.wake.notified() => {
+                if shared.unpair_requested.swap(false, Ordering::SeqCst) {
+                    let _ = link.send_sealed(&mut session, &json!({"type": "unpair"})).await;
+                    break;
+                }
                 if shared.quitting.load(Ordering::SeqCst) || shared.suspended.load(Ordering::SeqCst) || !shared.status.lock().expect("status lock").auto_reconnect { break; }
             }
-            item = notifications.next() => {
+            item = link.notifications.next() => {
                 let Some(first) = item else { break; };
                 // Drain frames that are already waiting, merging movement, before
                 // executing it. btleplug silently drops the oldest of 16 otherwise.
@@ -901,62 +949,66 @@ async fn active_session(
                 let mut drained = 0;
                 while let Some(item) = next.take() {
                     drained += 1;
-                    if item.uuid == tx {
+                    if link.is_tx(&item) {
                         let processing_started = Instant::now();
-                        if let Some(ack) = processor.receive_queued(&item.value, process_started.elapsed().as_millis() as u64) {
-                            let processing_ms = processing_started.elapsed().as_millis() as u64;
-                            let frame_assembly_ms = processor.take_last_frame_assembly_ms();
-                            let input_timing = processor.input().take_last_timing();
-                            let detail = match ack.get("error").and_then(|value| value.as_str()) {
-                                Some("CLIPBOARD_READ_FAILED") => input::clipboard_read_failure_detail(),
-                                Some("CLIPBOARD_WRITE_FAILED") => "クリップボードへ本文を書き込めません",
-                                Some("PASTE_FAILED") => "貼り付け操作を送れません",
-                                Some("INPUT_FAILED") => "入力先と権限を確認してください",
-                                Some(_) => "受信データを処理できません",
-                                None => "iPhoneからの通信を待っています",
-                            };
-                            let status_started = Instant::now();
-                            update(app, shared, "connected", detail);
-                            let status_ms = status_started.elapsed().as_millis() as u64;
-                            let result = serde_json::to_vec(&ack).map_err(|_| "ACKを作成できません")?;
-                            let ack_started = Instant::now();
-                            device.write(&status_char, &result, WriteType::WithResponse).await.map_err(|_| "ACKを送れません")?;
-                            let timing = InputTimingSnapshot {
-                                message_id: ack.get("id").and_then(|value| value.as_str()).map(str::to_owned),
-                                frame_assembly_ms,
-                                processing_ms,
-                                dispatch_ms: input_timing.map(|value| value.dispatch_ms),
-                                input_ms: input_timing.map(|value| value.input_ms),
-                                status_ms,
-                                ack_write_ms: ack_started.elapsed().as_millis() as u64,
-                            };
-                            let mut status = shared.status.lock().expect("status lock");
-                            push_input_timing(&mut status.input_timings, timing);
-                            // The next ordinary status update or menu open includes this sample.
-                            // Avoid an extra UI event on every input.
+                        if let Some(bytes) = link.open_frame(&mut session, &item.value)? {
+                            if message_type(&bytes).as_deref() == Some("unpair") {
+                                change_registration(shared, |registration| {
+                                    registration.remove();
+                                    Ok(())
+                                })?;
+                                update(app, shared, "disconnected", "iPhoneで登録が解除されました");
+                                return Ok(());
+                            }
+                            if let Some(ack) = processor.receive_message(&bytes, process_started.elapsed().as_millis() as u64) {
+                                let processing_ms = processing_started.elapsed().as_millis() as u64;
+                                let input_timing = processor.input().take_last_timing();
+                                let detail = match ack.get("error").and_then(|value| value.as_str()) {
+                                    Some("CLIPBOARD_READ_FAILED") => input::clipboard_read_failure_detail(),
+                                    Some("CLIPBOARD_WRITE_FAILED") => "クリップボードへ本文を書き込めません",
+                                    Some("PASTE_FAILED") => "貼り付け操作を送れません",
+                                    Some("INPUT_FAILED") => "入力先と権限を確認してください",
+                                    Some(_) => "受信データを処理できません",
+                                    None => "iPhoneからの通信を待っています",
+                                };
+                                let status_started = Instant::now();
+                                update(app, shared, "connected", detail);
+                                let status_ms = status_started.elapsed().as_millis() as u64;
+                                let ack_started = Instant::now();
+                                link.send_sealed(&mut session, &ack).await?;
+                                let timing = InputTimingSnapshot {
+                                    message_id: ack.get("id").and_then(|value| value.as_str()).map(str::to_owned),
+                                    frame_assembly_ms: None,
+                                    processing_ms,
+                                    dispatch_ms: input_timing.map(|value| value.dispatch_ms),
+                                    input_ms: input_timing.map(|value| value.input_ms),
+                                    status_ms,
+                                    ack_write_ms: ack_started.elapsed().as_millis() as u64,
+                                };
+                                let mut status = shared.status.lock().expect("status lock");
+                                push_input_timing(&mut status.input_timings, timing);
+                            }
                         }
                     }
                     if drained < 64 {
-                        next = notifications.next().now_or_never().flatten();
+                        next = link.notifications.next().now_or_never().flatten();
                     }
                 }
                 processor.flush_pointer();
             }
         }
-        if !device.is_connected().await.unwrap_or(false) {
+        if !link.is_connected().await {
             break;
         }
     }
     shared.hide_after_connect.store(false, Ordering::SeqCst);
-    shared.status.lock().expect("status lock").can_pin_peer = false;
     Ok(())
 }
 
 async fn receiver_loop(app: tauri::AppHandle, shared: Arc<Shared>) {
     let mut processor = Processor::new(DesktopInput::new(app.clone()));
     let process_started = Instant::now();
-    #[cfg(target_os = "macos")]
-    let mut mac_adapter: Option<Adapter> = None;
+    let mut adapter_cache: Option<Adapter> = None;
     let mut failures = 0u32;
     let mut disconnected_since = Instant::now();
     loop {
@@ -968,13 +1020,46 @@ async fn receiver_loop(app: tauri::AppHandle, shared: Arc<Shared>) {
             shared.wake.notified().await;
             continue;
         }
+        let pairing_phase = shared
+            .pairing
+            .lock()
+            .expect("pairing lock")
+            .as_ref()
+            .map(|request| request.phase);
+        if let Some(phase) = pairing_phase {
+            pairing_step(&app, &shared, phase, &mut adapter_cache).await;
+            processor.disconnect();
+            continue;
+        }
         if !shared.status.lock().expect("status lock").auto_reconnect {
             update(&app, &shared, "disconnected", "自動再接続を停止しました");
             shared.wake.notified().await;
             continue;
         }
-        if !shared.peer_authenticated.load(Ordering::SeqCst) {
-            update(&app, &shared, "disconnected", PAIRING_REQUIRED);
+        let connectable = {
+            let mut guard = shared.credentials.lock().expect("credentials lock");
+            guard.as_mut().map(|credentials| {
+                let now = credentials::now();
+                if credentials.registration.connectable_peer(now).is_none()
+                    && credentials.registration.expire(now)
+                {
+                    // An expired provisional registration is dropped; failing to persist only delays it.
+                    let _ = credentials::save(credentials);
+                }
+                credentials.registration.connectable_peer(now).is_some()
+            })
+        };
+        if connectable != Some(true) {
+            update(
+                &app,
+                &shared,
+                "disconnected",
+                if connectable.is_none() {
+                    CREDENTIALS_UNAVAILABLE
+                } else {
+                    REGISTRATION_REQUIRED
+                },
+            );
             shared.wake.notified().await;
             continue;
         }
@@ -984,15 +1069,7 @@ async fn receiver_loop(app: tauri::AppHandle, shared: Arc<Shared>) {
         record_connection_timing(&app, &shared, "adapter_start", Duration::ZERO);
         #[cfg(target_os = "macos")]
         let adapter_started = Instant::now();
-        #[cfg(target_os = "macos")]
-        let adapter = match mac_adapter.as_ref() {
-            Some(adapter) => Ok(adapter.clone()),
-            None => make_adapter().await.inspect(|adapter| {
-                mac_adapter = Some(adapter.clone());
-            }),
-        };
-        #[cfg(not(target_os = "macos"))]
-        let adapter = make_adapter().await;
+        let adapter = get_adapter(&mut adapter_cache).await;
         #[cfg(target_os = "macos")]
         record_connection_timing(
             &app,
@@ -1180,8 +1257,8 @@ fn main() {
                 auto_reconnect: true,
                 input_ready: false,
                 autostart: false,
-                peer_pinned: false,
-                can_pin_peer: false,
+                registration: "unavailable",
+                pairing: None,
                 connection_timings: Vec::new(),
                 input_timings: Vec::new(),
             }),
@@ -1189,11 +1266,11 @@ fn main() {
             urgent_attempt: AtomicBool::new(false),
             waiting: AtomicBool::new(false),
             quitting: AtomicBool::new(false),
-            peer_authenticated: AtomicBool::new(false),
             suspended: AtomicBool::new(false),
             hide_after_connect: AtomicBool::new(false),
-            pinned_peer: Mutex::new(None),
-            connected_peer: Mutex::new(None),
+            credentials: Mutex::new(None),
+            pairing: Mutex::new(None),
+            unpair_requested: AtomicBool::new(false),
         }))
         .invoke_handler(tauri::generate_handler![
             get_status,
@@ -1201,7 +1278,11 @@ fn main() {
             request_mac_accessibility_permission,
             open_mac_permission_settings,
             set_autostart,
-            set_peer_pin,
+            start_pairing,
+            rescan_pairing_candidates,
+            choose_pairing_candidate,
+            cancel_pairing,
+            remove_registration,
             reconnect_now,
             cancel_auto_hide,
             set_auto_reconnect,
@@ -1215,9 +1296,12 @@ fn main() {
                 let mut status = state.status.lock().expect("status lock");
                 status.autostart = app.autolaunch().is_enabled().unwrap_or(false);
                 status.auto_reconnect = load_auto_reconnect(app.handle());
-                let peer = load_peer(app.handle());
-                status.peer_pinned = peer.is_some();
-                *state.pinned_peer.lock().expect("peer lock") = peer;
+                match credentials::load() {
+                    Ok(credentials) => {
+                        *state.credentials.lock().expect("credentials lock") = Some(credentials)
+                    }
+                    Err(reason) => status.last_connection_error = Some(reason),
+                }
                 if !status.auto_reconnect {
                     status.state = "disconnected";
                     status.detail = "自動再接続を停止しました";
