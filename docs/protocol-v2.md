@@ -89,4 +89,28 @@ ACKはOS入力APIの処理完了を示し、入力先アプリが文章を保存
 
 PCは切断・探索失敗後に再探索する。iPhoneは購読解除後に再広告し、Bluetooth復帰時にサービスを再登録する。UIからCoreBluetoothを呼び出さない。PCの再試行間隔は接続状態と電源状態で変わるため、現行動作は[仕様](specification.md)と実装を参照する。
 
-現在はiPhoneのアプリを前面で利用する。バックグラウンド常時動作、複数PC切替、独自のセキュアなペアリングは今回の実装対象外。
+現在はiPhoneのアプリを前面で利用する。バックグラウンド常時動作と複数PC切替は対象外。
+
+## 端末ペアリング（草案・未実装・未レビュー）
+
+> 現行ビルドはペアリング完成までhelloを拒否し、接続・入力を無効にしている。以下は [ペアリング要件](requirements/device-pairing.md) と OpenSpec `secure-device-pairing` の設計に基づく草案で、独立したセキュリティレビュー前の確定仕様ではない。
+
+構成：PINを用いたCPace（Ristretto255/SHA-512、鍵確認つき）で共有鍵を得て、その鍵から作ったPSKで `Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s` を行い、双方の長期静的公開鍵をPINに結び付けて登録する。PINはBLEへ送らない。
+
+既存GATTを使う。PC→iPhoneはRXへの512 bytes以下のJSON書き込み、iPhone→PCはTXのV2チャンク通知。バイナリ値はパディングなしbase64url。全メッセージに `"pairing_version":1` を含める。
+
+| # | 方向 | type | 内容 |
+|---|---|---|---|
+| 1 | PC→iPhone | `pair_start` | CPaceメッセージ（session ID 16 bytes＋点32 bytes）。PCはPIN（10進6桁）を画面表示し、有効期限5分を開始する |
+| 2 | iPhone→PC | `pair_cpace` | ユーザーがPINを入力した後、iPhoneのCPaceメッセージと鍵確認タグ |
+| 3 | PC→iPhone | `pair_confirm` | PCがiPhoneのタグを検証した後、PCの鍵確認タグ |
+| 4–6 | PC↔iPhone | `pair_noise` | XXpsk3の3メッセージ（PC開始）。PSK = HMAC-SHA512(`pocketkeys noise psk v1`, CPace鍵)の先頭32 bytes |
+| 7 | PC→iPhone | `pair_commit` | Noise暗号化済み。PCが仮登録した相手静的鍵の確認 |
+| 8 | iPhone→PC | `pair_committed` | Noise暗号化済み。iPhoneが保存完了を通知。PCはこれを受けて本登録 |
+| — | 双方 | `pair_abort` | 取消・期限切れ・失敗。理由コードのみ、PINや鍵材料を含めない |
+
+CPaceの識別子は `id_a="pc"`、`id_b="ios"`、追加文脈 `pocketkeys-pairing-v1`。鍵確認前のCPace鍵（実装上の `isk`）は使用しない。
+
+試行と期限：#2を受けた後のタグ不一致、#2以降の中断・切断・取消を1回の失敗として数える。失敗5回またはPIN表示から5分でPINを無効にし、新しいペアリング開始を要求する。Receiver再起動で未使用PINは無効になる。偽のPCに対しても、iPhoneは1回のPIN入力につき1回の推測しか与えない。
+
+登録後の接続方式、暗号化メッセージの分割（Noise 1メッセージ65,535 bytes上限と本プロトコルの262,144 bytesの差）、再送・順序・リプレイ処理、片側だけ登録された場合の復旧は未決定。
