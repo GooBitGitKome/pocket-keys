@@ -8,7 +8,7 @@ Establish an explicitly approved, authenticated relationship between one iPhone 
 
 ### Requirement: Explicit single-peer registration
 
-Each device SHALL allow at most one registered peer. An unregistered Receiver SHALL NOT automatically connect for ordinary use; registration SHALL require explicit initiation and candidate selection, a fresh random PIN displayed on the PC and entered on the iPhone, and authenticated key confirmation on both devices using a password-authenticated key exchange. The PIN SHALL NOT be transmitted in plaintext or retained after registration.
+Each device SHALL allow at most one registered peer. An unregistered Receiver SHALL NOT automatically connect for ordinary use; registration SHALL require explicit initiation and candidate selection, a fresh random 6-digit PIN displayed on the PC and entered on the iPhone, and authenticated key confirmation on both devices using a password-authenticated key exchange. The PIN SHALL NOT be transmitted in plaintext or retained after registration.
 
 #### Scenario: Successful registration
 - **WHEN** the user enters the PC's PIN on the iPhone and both peers complete authenticated key confirmation before registration expires
@@ -19,8 +19,12 @@ Each device SHALL allow at most one registered peer. An unregistered Receiver SH
 - **THEN** ordinary input remains disabled and incomplete registration is not treated as trusted
 
 #### Scenario: PIN guessing attempts
-- **WHEN** registration attempts exceed the specified limit or the PIN expires
+- **WHEN** 5 attempts with the PIN fail or are aborted, or 5 minutes pass since the PIN was displayed
 - **THEN** the PIN is invalidated and a new explicit registration is required; the limit applies across disconnects and restarts
+
+#### Scenario: PIN issued
+- **WHEN** the PC starts a registration
+- **THEN** it displays a uniformly random 6-digit decimal PIN from a cryptographically secure generator, valid for 5 minutes and at most 5 attempts
 
 #### Scenario: Another device is registered
 - **WHEN** a user wishes to register another peer
