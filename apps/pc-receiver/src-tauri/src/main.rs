@@ -22,9 +22,7 @@ use btleplug::{
     platform::{Adapter, Manager},
 };
 use futures::{FutureExt, StreamExt};
-use pocket_keys_receiver_core::{
-    RX_UUID, SERVICE_UUID, STATUS_UUID, TX_UUID, processor::Processor,
-};
+use pocket_keys_receiver_core::{RX_UUID, SERVICE_UUID, TX_UUID, processor::Processor};
 use serde::Serialize;
 use tauri::{Emitter, Manager as TauriManager, WindowEvent, image::Image, tray::TrayIconBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
@@ -271,6 +269,29 @@ fn publish(app: &tauri::AppHandle, shared: &Shared) -> Snapshot {
     snapshot
 }
 
+/// Applies a registration change and persists it; restores the previous state if saving fails.
+fn change_registration(
+    shared: &Shared,
+    change: impl FnOnce(&mut Registration) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let mut guard = shared.credentials.lock().expect("credentials lock");
+    let credentials = guard.as_mut().ok_or(CREDENTIALS_UNAVAILABLE)?;
+    let previous = credentials.registration.clone();
+    let result =
+        change(&mut credentials.registration).and_then(|()| credentials::save(credentials));
+    if result.is_err() {
+        credentials.registration = previous;
+    }
+    result
+}
+
+fn own_keys(shared: &Shared) -> Result<StaticKeys, &'static str> {
+    let guard = shared.credentials.lock().expect("credentials lock");
+    let credentials = guard.as_ref().ok_or(CREDENTIALS_UNAVAILABLE)?;
+    StaticKeys::from_private(Zeroizing::new(credentials.keys.private_bytes().to_vec()))
+        .map_err(|_| CREDENTIALS_UNAVAILABLE)
+}
+
 #[cfg(target_os = "macos")]
 fn record_connection_timing(
     app: &tauri::AppHandle,
@@ -299,6 +320,98 @@ fn get_status(shared: tauri::State<'_, Arc<Shared>>) -> Snapshot {
     status.registration = registration;
     status.pairing = pairing;
     status.clone()
+}
+
+#[tauri::command]
+fn start_pairing(
+    app: tauri::AppHandle,
+    shared: tauri::State<'_, Arc<Shared>>,
+) -> Result<Snapshot, &'static str> {
+    match shared
+        .credentials
+        .lock()
+        .expect("credentials lock")
+        .as_ref()
+    {
+        None => return Err(CREDENTIALS_UNAVAILABLE),
+        Some(c) if c.registration.is_registered() => {
+            return Err("登録済みのiPhoneを削除してから登録してください");
+        }
+        Some(_) => {}
+    }
+    *shared.pairing.lock().expect("pairing lock") = Some(PairingRequest {
+        phase: PairingPhase::Scanning,
+        candidates: Vec::new(),
+        chosen: None,
+        pin: None,
+    });
+    shared.urgent_attempt.store(true, Ordering::SeqCst);
+    shared.wake.notify_one();
+    Ok(publish(&app, &shared))
+}
+
+#[tauri::command]
+fn rescan_pairing_candidates(
+    app: tauri::AppHandle,
+    shared: tauri::State<'_, Arc<Shared>>,
+) -> Result<Snapshot, &'static str> {
+    {
+        let mut pairing = shared.pairing.lock().expect("pairing lock");
+        let request = pairing.as_mut().ok_or("登録を開始してください")?;
+        if request.phase != PairingPhase::Choosing {
+            return Err("iPhoneを探しています");
+        }
+        request.phase = PairingPhase::Scanning;
+        request.candidates.clear();
+    }
+    shared.wake.notify_one();
+    Ok(publish(&app, &shared))
+}
+
+/// Explicit candidate selection; the PIN and its 5-minute window start here.
+#[tauri::command]
+fn choose_pairing_candidate(
+    id: String,
+    app: tauri::AppHandle,
+    shared: tauri::State<'_, Arc<Shared>>,
+) -> Result<Snapshot, &'static str> {
+    {
+        let mut pairing = shared.pairing.lock().expect("pairing lock");
+        let request = pairing.as_mut().ok_or("登録を開始してください")?;
+        if request.phase != PairingPhase::Choosing || !request.candidates.iter().any(|c| c.id == id)
+        {
+            return Err("候補を選び直してください");
+        }
+        let pin = Pin::generate().map_err(|_| "PINを作成できません")?;
+        request.pin = Some((pin, PinWindow::new(Instant::now())));
+        request.chosen = Some(id);
+        request.phase = PairingPhase::Pairing;
+    }
+    shared.wake.notify_one();
+    Ok(publish(&app, &shared))
+}
+
+#[tauri::command]
+fn cancel_pairing(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>) -> Snapshot {
+    shared.pairing.lock().expect("pairing lock").take();
+    shared.wake.notify_one();
+    publish(&app, &shared)
+}
+
+/// Removes the registration locally; an active session sends `unpair` and closes.
+#[tauri::command]
+fn remove_registration(
+    app: tauri::AppHandle,
+    shared: tauri::State<'_, Arc<Shared>>,
+) -> Result<Snapshot, &'static str> {
+    change_registration(&shared, |registration| {
+        registration.remove();
+        Ok(())
+    })?;
+    shared.unpair_requested.store(true, Ordering::SeqCst);
+    shared.wake.notify_one();
+    update(&app, &shared, "disconnected", REGISTRATION_REQUIRED);
+    Ok(get_status(shared))
 }
 
 #[derive(Serialize)]
@@ -1005,6 +1118,326 @@ async fn active_session<S: futures::Stream<Item = btleplug::api::ValueNotificati
     Ok(())
 }
 
+/// Lists advertising PocketKeys iPhones for explicit selection.
+async fn scan_all(shared: &Shared, adapter: &Adapter) -> Result<Vec<Candidate>, &'static str> {
+    let service = Uuid::parse_str(SERVICE_UUID).map_err(|_| "設定エラー")?;
+    adapter
+        .start_scan(ScanFilter::default())
+        .await
+        .map_err(|_| "スキャンできません")?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => break,
+            _ = shared.wake.notified() => {
+                if shared.quitting.load(Ordering::SeqCst) || shared.pairing.lock().expect("pairing lock").is_none() {
+                    break;
+                }
+            }
+        }
+    }
+    let devices = adapter.peripherals().await;
+    let _ = adapter.stop_scan().await;
+    let mut found = Vec::new();
+    for device in devices.map_err(|_| "スキャンできません")? {
+        if let Ok(Some(properties)) = device.properties().await {
+            if properties.services.contains(&service) {
+                found.push(Candidate {
+                    id: device.id().to_string(),
+                    name: properties.local_name.unwrap_or_else(|| "名前なし".into()),
+                    rssi: properties.rssi,
+                });
+            }
+        }
+    }
+    found.sort_by_key(|c| std::cmp::Reverse(c.rssi));
+    Ok(found)
+}
+
+async fn pairing_cancelled(shared: &Shared) {
+    loop {
+        shared.wake.notified().await;
+        if shared.quitting.load(Ordering::SeqCst)
+            || shared.pairing.lock().expect("pairing lock").is_none()
+        {
+            return;
+        }
+    }
+}
+
+fn record_pin_failure(shared: &Shared) {
+    if let Some((_, window)) = shared
+        .pairing
+        .lock()
+        .expect("pairing lock")
+        .as_mut()
+        .and_then(|request| request.pin.as_mut())
+    {
+        window.record_failure();
+    }
+}
+
+fn pin_remaining(shared: &Shared) -> Duration {
+    shared
+        .pairing
+        .lock()
+        .expect("pairing lock")
+        .as_ref()
+        .and_then(|request| request.pin.as_ref())
+        .map_or(Duration::ZERO, |(_, window)| {
+            window.remaining_time(Instant::now())
+        })
+}
+
+async fn pair_device(
+    app: &tauri::AppHandle,
+    shared: &Shared,
+    adapter: &Adapter,
+    id: &str,
+    pin: &Pin,
+    deadline: tokio::time::Instant,
+) -> Result<(), &'static str> {
+    let tx = Uuid::parse_str(TX_UUID).map_err(|_| "設定エラー")?;
+    let rx = Uuid::parse_str(RX_UUID).map_err(|_| "設定エラー")?;
+    let device = adapter
+        .peripherals()
+        .await
+        .map_err(|_| "スキャンできません")?
+        .into_iter()
+        .find(|device| device.id().to_string() == id)
+        .ok_or("選択したiPhoneが見つかりません。もう一度探してください")?;
+    update(
+        app,
+        shared,
+        "reconnecting",
+        "選択したiPhoneに接続しています",
+    );
+    let connect_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let linked = async {
+        tokio::time::timeout_at(connect_deadline, device.connect())
+            .await
+            .map_err(|_| "BLE接続がタイムアウトしました")?
+            .map_err(|_| "BLE接続に失敗しました")?;
+        tokio::time::timeout_at(connect_deadline, device.discover_services())
+            .await
+            .map_err(|_| "サービス確認がタイムアウトしました")?
+            .map_err(|_| "サービスを確認できません")
+    }
+    .await;
+    let result = match linked {
+        Ok(()) => tokio::select! {
+            result = pair_on_device(app, shared, &device, tx, rx, pin, deadline) => result,
+            _ = pairing_cancelled(shared) => Err(PAIRING_CANCELLED),
+        },
+        Err(reason) => Err(reason),
+    };
+    cleanup_link(&device).await?;
+    result
+}
+
+/// CPace + XXpsk3, provisional registration, then the encrypted commit exchange.
+async fn pair_on_device(
+    app: &tauri::AppHandle,
+    shared: &Shared,
+    device: &btleplug::platform::Peripheral,
+    tx: Uuid,
+    rx: Uuid,
+    pin: &Pin,
+    deadline: tokio::time::Instant,
+) -> Result<(), &'static str> {
+    let tx_char = find_characteristic(device, tx, "TXがありません")?;
+    let rx_char = find_characteristic(device, rx, "RXがありません")?;
+    let notifications = device
+        .notifications()
+        .await
+        .map_err(|_| "通知を受信できません")?;
+    device
+        .subscribe(&tx_char)
+        .await
+        .map_err(|_| "通知を購読できません")?;
+    let keys = own_keys(shared)?;
+    let mut link = Link::new(device, &rx_char, tx, notifications);
+    update(app, shared, "reconnecting", "iPhoneにPINを入力してください");
+    let run = secure_link::pair(&mut link, pin, &keys, deadline).await;
+    drop(keys);
+    let answered = run.answered;
+    let outcome = async {
+        let (peer, transaction, mut session) = run.result?;
+        let remaining = pin_remaining(shared);
+        change_registration(shared, |registration| {
+            registration
+                .begin(peer, transaction, remaining, credentials::now())
+                .map_err(|_| "登録済みのiPhoneがあります")
+        })?;
+        link.send_sealed(
+            &mut session,
+            &json!({"type": "pair_commit", "transaction": secure_link::encode_transaction(&transaction)}),
+        )
+        .await?;
+        let reply = link
+            .expect_sealed(
+                &mut session,
+                "pair_committed",
+                tokio::time::Instant::now() + Duration::from_secs(15),
+            )
+            .await?;
+        if !secure_link::transaction_matches(&reply, &transaction) {
+            return Err(secure_link::PROTOCOL_ERROR);
+        }
+        change_registration(shared, |registration| {
+            registration
+                .commit(&transaction, credentials::now())
+                .map_err(|_| "登録を確定できません")
+        })
+    }
+    .await;
+    if outcome.is_err() && answered {
+        record_pin_failure(shared);
+    }
+    outcome
+}
+
+async fn get_adapter(cache: &mut Option<Adapter>) -> Result<Adapter, &'static str> {
+    // CoreBluetooth peripheral handles belong to one adapter; reuse it on macOS.
+    if cfg!(target_os = "macos") {
+        if let Some(adapter) = cache.as_ref() {
+            return Ok(adapter.clone());
+        }
+    }
+    let adapter = make_adapter().await?;
+    if cfg!(target_os = "macos") {
+        *cache = Some(adapter.clone());
+    }
+    Ok(adapter)
+}
+
+/// One step of the explicit pairing flow: scan, wait for a choice, or run the PIN exchange.
+async fn pairing_step(
+    app: &tauri::AppHandle,
+    shared: &Shared,
+    phase: PairingPhase,
+    cache: &mut Option<Adapter>,
+) {
+    match phase {
+        PairingPhase::Choosing => {
+            update(
+                app,
+                shared,
+                "disconnected",
+                "登録するiPhoneを選んでください",
+            );
+            shared.wake.notified().await;
+        }
+        PairingPhase::Scanning => {
+            update(
+                app,
+                shared,
+                "reconnecting",
+                "登録できるiPhoneを探しています",
+            );
+            let found = match get_adapter(cache).await {
+                Ok(adapter) => scan_all(shared, &adapter).await,
+                Err(reason) => Err(reason),
+            };
+            if let Some(request) = shared
+                .pairing
+                .lock()
+                .expect("pairing lock")
+                .as_mut()
+                .filter(|request| request.phase == PairingPhase::Scanning)
+            {
+                request.phase = PairingPhase::Choosing;
+                request.candidates = found.as_ref().map_or_else(|_| Vec::new(), Clone::clone);
+            }
+            shared
+                .status
+                .lock()
+                .expect("status lock")
+                .last_connection_error = found.err();
+            publish(app, shared);
+        }
+        PairingPhase::Pairing => {
+            let prepared = {
+                let mut pairing = shared.pairing.lock().expect("pairing lock");
+                let now = Instant::now();
+                let checked = pairing.as_ref().and_then(|request| {
+                    let (pin, window) = request.pin.as_ref()?;
+                    Some(window.check(now).map(|()| {
+                        (
+                            Pin::parse(pin.as_str()).expect("stored PIN is valid"),
+                            tokio::time::Instant::now() + window.remaining_time(now),
+                            request.chosen.clone().unwrap_or_default(),
+                        )
+                    }))
+                });
+                if matches!(checked, Some(Err(_)) | None) {
+                    pairing.take();
+                }
+                checked
+            };
+            let (pin, deadline, id) = match prepared {
+                Some(Ok(values)) => values,
+                Some(Err(PinRejected::TooManyAttempts)) => {
+                    update(
+                        app,
+                        shared,
+                        "disconnected",
+                        "PINの試行回数が上限に達しました。もう一度登録を始めてください",
+                    );
+                    return;
+                }
+                Some(Err(PinRejected::Expired)) => {
+                    update(
+                        app,
+                        shared,
+                        "disconnected",
+                        "PINの有効期限が切れました。もう一度登録を始めてください",
+                    );
+                    return;
+                }
+                None => return,
+            };
+            let result = match get_adapter(cache).await {
+                Ok(adapter) => pair_device(app, shared, &adapter, &id, &pin, deadline).await,
+                Err(reason) => Err(reason),
+            };
+            match result {
+                Ok(()) => {
+                    shared.pairing.lock().expect("pairing lock").take();
+                    shared
+                        .status
+                        .lock()
+                        .expect("status lock")
+                        .last_connection_error = None;
+                    shared.urgent_attempt.store(true, Ordering::SeqCst);
+                    update(
+                        app,
+                        shared,
+                        "reconnecting",
+                        "iPhoneを登録しました。接続しています",
+                    );
+                }
+                Err(reason) => {
+                    shared
+                        .status
+                        .lock()
+                        .expect("status lock")
+                        .last_connection_error = Some(reason);
+                    if shared.pairing.lock().expect("pairing lock").is_none() {
+                        update(app, shared, "disconnected", reason);
+                        return;
+                    }
+                    update(app, shared, "reconnecting", reason);
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => {},
+                        _ = pairing_cancelled(shared) => {},
+                    }
+                }
+            }
+        }
+    }
+}
+
 async fn receiver_loop(app: tauri::AppHandle, shared: Arc<Shared>) {
     let mut processor = Processor::new(DesktopInput::new(app.clone()));
     let process_started = Instant::now();
@@ -1203,25 +1636,38 @@ async fn receiver_loop(app: tauri::AppHandle, shared: Arc<Shared>) {
 }
 
 #[tauri::command]
-async fn receiver_update(app: tauri::AppHandle, install_version: Option<String>) -> Result<Option<String>, String> {
+async fn receiver_update(
+    app: tauri::AppHandle,
+    install_version: Option<String>,
+) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     {
         use tauri_plugin_updater::UpdaterExt;
         let key = option_env!("POCKETKEYS_UPDATE_PUBLIC_KEY")
             .filter(|key| !key.is_empty())
             .ok_or("このビルドには更新用の公開鍵が設定されていません")?;
-        let endpoint = "https://github.com/GooBitGitKome/pocket-keys/releases/latest/download/latest.json"
-            .parse().map_err(|_| "更新先の設定が正しくありません")?;
-        let updater = app.updater_builder().pubkey(key)
-            .endpoints(vec![endpoint]).and_then(|builder| builder.build())
+        let endpoint =
+            "https://github.com/GooBitGitKome/pocket-keys/releases/latest/download/latest.json"
+                .parse()
+                .map_err(|_| "更新先の設定が正しくありません")?;
+        let updater = app
+            .updater_builder()
+            .pubkey(key)
+            .endpoints(vec![endpoint])
+            .and_then(|builder| builder.build())
             .map_err(|error| error.to_string())?;
         let update = updater.check().await.map_err(|error| error.to_string())?;
-        let Some(update) = update else { return Ok(None) };
+        let Some(update) = update else {
+            return Ok(None);
+        };
         if let Some(version) = install_version {
             if version != update.version {
                 return Err("更新対象のバージョンが変わりました。もう一度確認してください".into());
             }
-            update.download_and_install(|_, _| {}, || {}).await.map_err(|error| error.to_string())?;
+            update
+                .download_and_install(|_, _| {}, || {})
+                .await
+                .map_err(|error| error.to_string())?;
             app.restart();
         }
         Ok(Some(update.version))
