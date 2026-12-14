@@ -35,6 +35,9 @@ mod input;
 mod power;
 use input::DesktopInput;
 
+/// Shown while no peer has completed device pairing; connection and input stay disabled.
+const PAIRING_REQUIRED: &str = "ペアリング機能が完成するまで接続と入力を無効にしています";
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
@@ -114,6 +117,8 @@ struct Shared {
     quitting: AtomicBool,
     suspended: AtomicBool,
     hide_after_connect: AtomicBool,
+    /// Set only by a completed device-pairing authentication; gates every BLE connection.
+    peer_authenticated: AtomicBool,
     pinned_peer: Mutex<Option<String>>,
     connected_peer: Mutex<Option<String>>,
 }
@@ -842,6 +847,9 @@ async fn active_session(
     mut notifications: impl futures::Stream<Item = btleplug::api::ValueNotification> + Unpin,
     process_started: Instant,
 ) -> Result<(), &'static str> {
+    if !shared.peer_authenticated.load(Ordering::SeqCst) {
+        return Err(PAIRING_REQUIRED);
+    }
     let _activity = InputActivity::begin();
     let hello = serde_json::json!({"type":"hello","version":2,"protocol_version":2,
         "specification_version":"2.7","application_version":env!("CARGO_PKG_VERSION"),"platform":if cfg!(target_os="macos") {"macOS"} else {"Windows"},
@@ -962,6 +970,11 @@ async fn receiver_loop(app: tauri::AppHandle, shared: Arc<Shared>) {
         }
         if !shared.status.lock().expect("status lock").auto_reconnect {
             update(&app, &shared, "disconnected", "自動再接続を停止しました");
+            shared.wake.notified().await;
+            continue;
+        }
+        if !shared.peer_authenticated.load(Ordering::SeqCst) {
+            update(&app, &shared, "disconnected", PAIRING_REQUIRED);
             shared.wake.notified().await;
             continue;
         }
@@ -1176,6 +1189,7 @@ fn main() {
             urgent_attempt: AtomicBool::new(false),
             waiting: AtomicBool::new(false),
             quitting: AtomicBool::new(false),
+            peer_authenticated: AtomicBool::new(false),
             suspended: AtomicBool::new(false),
             hide_after_connect: AtomicBool::new(false),
             pinned_peer: Mutex::new(None),

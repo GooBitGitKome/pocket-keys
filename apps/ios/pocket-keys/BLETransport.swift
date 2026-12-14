@@ -19,6 +19,8 @@ import Foundation
     var trustedPeerID: UUID?
     private var running = false
     private var ready = false
+    /// Set only after device pairing authenticates the PC; until then hello is rejected.
+    private var peerAuthenticated = false
     private var hasConnected = false
     private var frames: [Data] = []
     private var nextFrame = 0
@@ -153,6 +155,10 @@ import Foundation
                     guard hello["version"] as? Int == VersionInfo.protocolVersion else {
                         onStatus?("通信バージョンが対応していません")
                         peripheral.respond(to: first, withResult: .requestNotSupported); return
+                    }
+                    guard peerAuthenticated else {
+                        onStatus?("PCとのペアリングが完成するまで接続できません")
+                        peripheral.respond(to: first, withResult: .insufficientAuthorization); return
                     }
                     actions.append { [weak self] in
                         guard let self, !self.ready else { return }
