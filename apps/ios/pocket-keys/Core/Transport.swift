@@ -23,20 +23,10 @@ enum SendFailure: Error, Equatable, LocalizedError {
     var onPeerVersion: ((PeerVersionInfo?) -> Void)? { get set }
     var onStudyState: ((StudyStateMessage) -> Void)? { get set }
     var onClipboardText: ((ClipboardTextMessage) -> Void)? { get set }
-    var connectedPeerID: UUID? { get }
-    var trustedPeerID: UUID? { get set }
     func start()
     func stop()
     func send(_ message: OutgoingMessage, completion: @escaping (Result<Void, SendFailure>) -> Void)
     func cancelPending()
-}
-
-extension Transport {
-    var connectedPeerID: UUID? { nil }
-    var trustedPeerID: UUID? {
-        get { nil }
-        set {}
-    }
 }
 
 @MainActor protocol Cancellation { func cancel() }

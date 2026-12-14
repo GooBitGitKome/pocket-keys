@@ -8,8 +8,6 @@ import XCTest
     var onPeerVersion: ((PeerVersionInfo?) -> Void)?
     var onStudyState: ((StudyStateMessage) -> Void)?
     var onClipboardText: ((ClipboardTextMessage) -> Void)?
-    var connectedPeerID: UUID? = UUID()
-    var trustedPeerID: UUID?
     var sent: [OutgoingMessage] = []
     var autoComplete = true
     var pendingCompletion: ((Result<Void, SendFailure>) -> Void)?
@@ -176,36 +174,5 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(failed); XCTAssertEqual(transport.sent.count, 1)
         let data = try JSONEncoder().encode(logger.events)
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("PRIVATE SENTENCE"))
-    }
-
-    @MainActor func testTrustedPeerPinningAndRevocationPersists() async {
-        let name = "VirtualKeyboardTests.\(UUID())"
-        let preferences = UserDefaults(suiteName: name)!
-        defer { preferences.removePersistentDomain(forName: name) }
-        let transport = FakeTransport()
-        let peerID = UUID()
-        transport.connectedPeerID = peerID
-        let logger = RecordingLogger()
-        let session = SessionManager(transport: transport, scheduler: FakeScheduler(),
-                                     logger: logger, preferences: preferences)
-        XCTAssertNil(session.trustedPeerID)
-        XCTAssertFalse(session.pinConnectedPeer())
-        session.start()
-        XCTAssertTrue(session.pinConnectedPeer())
-        XCTAssertEqual(session.trustedPeerID, peerID)
-        XCTAssertEqual(transport.trustedPeerID, peerID)
-        XCTAssertTrue(session.isPeerAuthorized(peerID))
-        XCTAssertFalse(session.isPeerAuthorized(UUID()))
-
-        let reloadedTransport = FakeTransport()
-        let reloaded = SessionManager(transport: reloadedTransport, scheduler: FakeScheduler(),
-                                      logger: logger, preferences: preferences)
-        XCTAssertEqual(reloaded.trustedPeerID, peerID)
-        XCTAssertEqual(reloadedTransport.trustedPeerID, peerID)
-
-        reloaded.revokeTrustedPeer()
-        XCTAssertNil(reloaded.trustedPeerID)
-        XCTAssertNil(reloadedTransport.trustedPeerID)
-        XCTAssertTrue(reloaded.isPeerAuthorized(UUID()))
     }
 }
