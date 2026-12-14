@@ -1,0 +1,19 @@
+[package]
+name = "pocket-keys-secure-ffi"
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+# C ABI over the Receiver's shared secure core for the iPhone (responder) role.
+[lib]
+name = "pocket_keys_secure_ffi"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+pocket-keys-receiver-core = { path = "../../pc-receiver" }
+zeroize = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"

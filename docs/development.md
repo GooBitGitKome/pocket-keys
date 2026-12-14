@@ -39,10 +39,13 @@ The Rust core tests use synthetic fixtures and do not open BLE or inject keys. T
 
 ```sh
 swift test
+cargo test --manifest-path apps/ios/secure-core-ffi/Cargo.toml --locked
 xcodebuild -project apps/ios/pocket-keys.xcodeproj \
   -scheme pocket-keys -sdk iphoneos \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
+
+The Xcode build compiles `apps/ios/secure-core-ffi/` (C ABI over the Receiver's `pairing`/`secure` Rust core) for iOS and therefore needs Rust with the `aarch64-apple-ios` target; see the [Build Guide](build.md#build-the-ios-sender). Pairing cryptography is never reimplemented in Swift.
 
 The generic-device build is a compilation check, not a Simulator run or physical BLE test. Do not install or change iOS Simulator runtimes automatically. For real-device work, configure signing in Xcode and follow the project's device-testing policy.
 

@@ -1,0 +1,4 @@
+module PocketKeysSecureFFI {
+    header "pocket_keys_secure.h"
+    export *
+}

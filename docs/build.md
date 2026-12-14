@@ -8,7 +8,7 @@ Build the Rust/Tauri PC Receiver and SwiftUI iOS sender from a full checkout. Th
 |---|---|
 | macOS Receiver | macOS, stable Rust, Node.js/npm, and Tauri 2 platform build tools |
 | Windows Receiver | Windows, stable Rust MSVC toolchain, Node.js/npm, MSVC C++ build tools, and WebView2 prerequisites |
-| iOS sender | macOS and Xcode with an iOS SDK; a signing team and physical iOS 15+ device for installation |
+| iOS sender | macOS, Xcode with an iOS SDK, and stable Rust with the `aarch64-apple-ios` target (plus `aarch64-apple-ios-sim`/`x86_64-apple-ios` for Simulator builds); a signing team and physical iOS 15+ device for installation |
 
 CI uses Node.js 22 and stable Rust. Python and a Python virtual environment are not required.
 
@@ -74,6 +74,8 @@ xcodebuild -project apps/ios/pocket-keys.xcodeproj \
   -scheme pocket-keys -sdk iphoneos \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
+
+The app links the shared Rust pairing and encryption core through `apps/ios/secure-core-ffi/`. Its Xcode build phase runs `build-ios.sh`, which builds the static library for the active platform with `cargo --locked`. Install the target first, for example `rustup target add aarch64-apple-ios`. The script looks for `cargo` on `PATH`, `~/.cargo/bin` and `/opt/homebrew/bin`; set `CARGO` (and `RUSTC` if needed) to use another toolchain. Test the FFI on the host with `cargo test --manifest-path apps/ios/secure-core-ffi/Cargo.toml --locked`.
 
 Root `Package.swift` tests only Core; it does not build the app. The Xcode command checks compilation and does not install it. For a development device build, open `apps/ios/pocket-keys.xcodeproj` in Xcode, select the `pocket-keys` scheme, configure signing, choose a physical device, then Build and Run. No Simulator creation or runtime installation is part of this guide.
 
