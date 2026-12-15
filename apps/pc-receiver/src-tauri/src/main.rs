@@ -997,7 +997,7 @@ async fn active_session<S: futures::Stream<Item = btleplug::api::ValueNotificati
     if let Some(transaction) = recover {
         link.send_sealed(
             &mut session,
-            &json!({"type": "pair_recover", "transaction": secure_link::encode_transaction(&transaction)}),
+            &json!({"type": "pair_recover", "pairing_version": pocket_keys_receiver_core::secure::PAIRING_VERSION, "transaction": secure_link::encode_transaction(&transaction)}),
         )
         .await?;
         let reply = link
@@ -1049,7 +1049,7 @@ async fn active_session<S: futures::Stream<Item = btleplug::api::ValueNotificati
             }
             _ = shared.wake.notified() => {
                 if shared.unpair_requested.swap(false, Ordering::SeqCst) {
-                    let _ = link.send_sealed(&mut session, &json!({"type": "unpair"})).await;
+                    let _ = link.send_sealed(&mut session, &json!({"type": "unpair", "pairing_version": pocket_keys_receiver_core::secure::PAIRING_VERSION})).await;
                     break;
                 }
                 if shared.quitting.load(Ordering::SeqCst) || shared.suspended.load(Ordering::SeqCst) || !shared.status.lock().expect("status lock").auto_reconnect { break; }
@@ -1271,7 +1271,7 @@ async fn pair_on_device(
         })?;
         link.send_sealed(
             &mut session,
-            &json!({"type": "pair_commit", "transaction": secure_link::encode_transaction(&transaction)}),
+            &json!({"type": "pair_commit", "pairing_version": pocket_keys_receiver_core::secure::PAIRING_VERSION, "transaction": secure_link::encode_transaction(&transaction)}),
         )
         .await?;
         let reply = link

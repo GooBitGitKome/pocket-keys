@@ -174,7 +174,9 @@ import SwiftUI
         }
         .onChange(of: pairing.pinRequest) { request in
             // Only one sheet can be presented; the PIN prompt takes precedence.
-            if request != nil { showSettings = false; showPagePicker = false }
+            // The editor re-claims first responder on every update while focused, which would
+            // swallow keystrokes meant for the PIN field.
+            if request != nil { showSettings = false; showPagePicker = false; inputFocused = false }
         }
         .onChange(of: model.session.connectionState) { state in
             if state != .connected { latchedModifiers.removeAll() }
