@@ -16,7 +16,7 @@ use std::{
 use std::collections::HashSet;
 
 #[cfg(target_os = "macos")]
-use btleplug::{api::CentralEvent, platform::Peripheral};
+use btleplug::api::CentralEvent;
 use btleplug::{
     api::{Central, Manager as _, Peripheral as _, ScanFilter},
     platform::{Adapter, Manager},
@@ -36,8 +36,11 @@ mod secure_link;
 use credentials::Credentials;
 use input::DesktopInput;
 use pocket_keys_receiver_core::{
-    pairing::{MAX_PIN_ATTEMPTS, Pin, PinRejected, PinWindow, Registration},
-    secure::StaticKeys,
+    pairing::{
+        MAX_PIN_ATTEMPTS, Pin, PinRejected, PinWindow, PublicKey, Registration, RegistrationError,
+        TransactionId,
+    },
+    secure::{Session, StaticKeys},
 };
 use secure_link::Link;
 use serde_json::{Value, json};
@@ -47,6 +50,11 @@ use zeroize::Zeroizing;
 const REGISTRATION_REQUIRED: &str = "iPhoneを登録すると接続できます";
 const CREDENTIALS_UNAVAILABLE: &str = "鍵を読み込めません。アプリを再起動してください";
 const PAIRING_CANCELLED: &str = "登録を取り消しました";
+/// Shown while a registration whose `pair_committed` was lost is confirmed with `pair_recover`.
+const RECOVERING_REGISTRATION: &str = "iPhoneとの登録を確定しています";
+const RECOVERY_REJECTED: &str = "iPhoneで登録を確認できませんでした。もう一度登録してください";
+/// Most advertising devices tried per connection attempt; each has its own link and KK deadlines.
+const MAX_CANDIDATES: usize = 3;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -163,7 +171,10 @@ struct Shared {
     /// `None` when the OS credential store could not be read; no connection is attempted then.
     credentials: Mutex<Option<Credentials>>,
     pairing: Mutex<Option<PairingRequest>>,
+    /// Set by `remove_registration` while it holds the credentials lock, after the removal was saved.
     unpair_requested: AtomicBool,
+    /// Device id of the iPhone that last passed KK; tried first when several devices advertise.
+    last_authenticated: Mutex<Option<String>>,
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -404,11 +415,17 @@ fn remove_registration(
     app: tauri::AppHandle,
     shared: tauri::State<'_, Arc<Shared>>,
 ) -> Result<Snapshot, &'static str> {
-    change_registration(&shared, |registration| {
-        registration.remove();
-        Ok(())
-    })?;
-    shared.unpair_requested.store(true, Ordering::SeqCst);
+    {
+        let mut guard = shared.credentials.lock().expect("credentials lock");
+        let credentials = guard.as_mut().ok_or(CREDENTIALS_UNAVAILABLE)?;
+        let previous = std::mem::replace(&mut credentials.registration, Registration::None);
+        if let Err(reason) = credentials::save(credentials) {
+            credentials.registration = previous;
+            return Err(reason);
+        }
+        // Set before the lock is released, so a session that sees the removal also sees the request.
+        shared.unpair_requested.store(true, Ordering::SeqCst);
+    }
     shared.wake.notify_one();
     update(&app, &shared, "disconnected", REGISTRATION_REQUIRED);
     Ok(get_status(shared))
@@ -612,15 +629,33 @@ async fn make_adapter() -> Result<Adapter, &'static str> {
         .ok_or("Bluetoothアダプターがありません")
 }
 
+/// A device advertising the PocketKeys service; KK decides whether it is the registered iPhone.
+struct Advertiser {
+    id: String,
+    rssi: Option<i16>,
+    device: btleplug::platform::Peripheral,
+}
+
+/// Order to try advertisers: the device that last authenticated, then the strongest signal.
+fn rank_advertisers(advertisers: &mut Vec<Advertiser>, preferred: Option<&str>) {
+    advertisers.sort_by_key(|advertiser| {
+        (
+            Some(advertiser.id.as_str()) != preferred,
+            std::cmp::Reverse(advertiser.rssi),
+        )
+    });
+    advertisers.truncate(MAX_CANDIDATES);
+}
+
 #[cfg(target_os = "macos")]
-async fn scan_candidate(
+async fn scan_candidates(
     app: &tauri::AppHandle,
     shared: &Shared,
     adapter: &Adapter,
     service: Uuid,
     scan_seconds: u64,
     attempt_started: Instant,
-) -> Result<Option<Peripheral>, &'static str> {
+) -> Result<Option<Vec<Advertiser>>, &'static str> {
     // Keep CoreBluetooth's peripheral handles across scans. clear_peripherals()
     // cancels their connections asynchronously, so calling it immediately
     // before every scan can race the next connect request. Only events observed
@@ -661,9 +696,6 @@ async fn scan_candidate(
                                 "advertisement_seen",
                                 attempt_started.elapsed(),
                             );
-                        }
-                        if matches.len() > 1 {
-                            break Ok(());
                         }
                         first_match_at.get_or_insert_with(tokio::time::Instant::now);
                     }
@@ -730,11 +762,7 @@ async fn scan_candidate(
         );
     }
     matches.extend(property_matches);
-    if matches.len() > 1 {
-        record_connection_timing(app, shared, "scan_ambiguous", attempt_started.elapsed());
-        return Err("候補が複数あります。接続先の確認が必要です");
-    }
-    let Some(id) = matches.into_iter().next() else {
+    if matches.is_empty() {
         if !seen_this_scan.is_empty() {
             record_connection_timing(
                 app,
@@ -745,13 +773,37 @@ async fn scan_candidate(
         }
         record_connection_timing(app, shared, "scan_no_match", attempt_started.elapsed());
         return Err("iPhoneを検出できません");
-    };
-    record_connection_timing(app, shared, "scan_selected", attempt_started.elapsed());
-    adapter
-        .peripheral(&id)
-        .await
-        .map(Some)
-        .map_err(|_| "iPhoneを検出できません")
+    }
+    record_connection_timing(
+        app,
+        shared,
+        if matches.len() > 1 {
+            "scan_multiple"
+        } else {
+            "scan_selected"
+        },
+        attempt_started.elapsed(),
+    );
+    let mut advertisers = Vec::with_capacity(matches.len());
+    for id in matches {
+        if let Ok(device) = adapter.peripheral(&id).await {
+            let rssi = device
+                .properties()
+                .await
+                .ok()
+                .flatten()
+                .and_then(|properties| properties.rssi);
+            advertisers.push(Advertiser {
+                id: id.to_string(),
+                rssi,
+                device,
+            });
+        }
+    }
+    if advertisers.is_empty() {
+        return Err("iPhoneを検出できません");
+    }
+    Ok(Some(advertisers))
 }
 
 async fn connection(
@@ -776,7 +828,7 @@ async fn connection(
             None => return Ok(false),
         };
     #[cfg(not(target_os = "macos"))]
-    let device = {
+    let mut advertisers = {
         adapter
             .start_scan(ScanFilter {
                 services: vec![service],
@@ -798,96 +850,92 @@ async fn connection(
             .map_err(|_| "スキャンできません");
         let _ = adapter.stop_scan().await;
         let devices = devices?;
-        let mut matches = Vec::new();
+        let mut advertisers = Vec::new();
         for device in devices {
-            if device
+            if let Some(properties) = device
                 .properties()
                 .await
                 .ok()
                 .flatten()
-                .is_some_and(|p| p.services.contains(&service))
+                .filter(|p| p.services.contains(&service))
             {
-                matches.push(device);
+                advertisers.push(Advertiser {
+                    id: device.id().to_string(),
+                    rssi: properties.rssi,
+                    device,
+                });
             }
         }
-        if matches.len() > 1 {
-            return Err("候補が複数あります。接続先の確認が必要です");
+        if advertisers.is_empty() {
+            return Err("iPhoneを検出できません");
         }
-        matches.pop().ok_or("iPhoneを検出できません")?
+        advertisers
     };
-    update(app, shared, "reconnecting", "接続を準備しています");
-    #[cfg(target_os = "macos")]
-    record_connection_timing(app, shared, "connect_start", attempt_started.elapsed());
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(connect_seconds);
-    let connect_result = match tokio::time::timeout_at(deadline, device.connect()).await {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(_)) => Err("BLE接続に失敗しました"),
-        Err(_) => Err("BLE接続がタイムアウトしました"),
-    };
-    if let Err(reason) = connect_result {
+    let preferred = shared
+        .last_authenticated
+        .lock()
+        .expect("last authenticated lock")
+        .clone();
+    rank_advertisers(&mut advertisers, preferred.as_deref());
+    // Other devices may advertise the service too. One that fails before KK authenticates it is
+    // not the registered iPhone; the attempt fails only when none authenticates.
+    let mut first_error = None;
+    for Advertiser { id, device, .. } in advertisers {
+        if connection_stopped(shared) {
+            return Ok(false);
+        }
+        update(app, shared, "reconnecting", "接続を準備しています");
         #[cfg(target_os = "macos")]
         {
             record_connection_timing(
                 app,
                 shared,
-                if reason == "BLE接続がタイムアウトしました" {
-                    "connect_timeout"
+                if reason == "サービス確認がタイムアウトしました" {
+                    "services_timeout"
                 } else {
-                    "connect_error"
+                    "services_error"
                 },
                 attempt_started.elapsed(),
             );
-            if reason == "BLE接続がタイムアウトしました" {
-                let phase =
-                    match tokio::time::timeout(Duration::from_secs(1), device.is_connected()).await
-                    {
-                        Ok(Ok(true)) => "link_up_after_timeout",
-                        Ok(Ok(false)) => "link_down_after_timeout",
-                        _ => "link_state_unknown",
-                    };
-                record_connection_timing(app, shared, phase, attempt_started.elapsed());
+            cleanup_link(&device).await?;
+            first_error.get_or_insert(reason);
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        record_connection_timing(app, shared, "services_ready", attempt_started.elapsed());
+        if connection_stopped(shared) {
+            cleanup_link(&device).await?;
+            return Ok(false);
+        }
+        let end = connected_session(app, shared, processor, &device, tx, rx, process_started).await;
+        let cleanup = cleanup_link(&device).await;
+        processor.disconnect();
+        cleanup?;
+        match end {
+            SessionEnd::Unauthenticated(reason) => {
+                first_error.get_or_insert(reason);
+            }
+            SessionEnd::Stopped(reason) => return Err(reason),
+            SessionEnd::Authenticated(result) => {
+                *shared
+                    .last_authenticated
+                    .lock()
+                    .expect("last authenticated lock") = Some(id);
+                return result.map(|()| true);
             }
         }
-        cleanup_link(&device).await?;
-        return Err(reason);
     }
-    #[cfg(target_os = "macos")]
-    record_connection_timing(app, shared, "connect_ready", attempt_started.elapsed());
-    let discovery_result = match tokio::time::timeout_at(deadline, device.discover_services()).await
-    {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(_)) => Err("サービスを確認できません"),
-        Err(_) => Err("サービス確認がタイムアウトしました"),
-    };
-    if let Err(reason) = discovery_result {
-        #[cfg(target_os = "macos")]
-        record_connection_timing(
-            app,
-            shared,
-            if reason == "サービス確認がタイムアウトしました" {
-                "services_timeout"
-            } else {
-                "services_error"
-            },
-            attempt_started.elapsed(),
-        );
-        cleanup_link(&device).await?;
-        return Err(reason);
-    }
-    #[cfg(target_os = "macos")]
-    record_connection_timing(app, shared, "services_ready", attempt_started.elapsed());
-    if shared.quitting.load(Ordering::SeqCst)
-        || shared.suspended.load(Ordering::SeqCst)
-        || !shared.status.lock().expect("status lock").auto_reconnect
-    {
-        cleanup_link(&device).await?;
-        return Ok(false);
-    }
-    let result = connected_session(app, shared, processor, &device, tx, rx, process_started).await;
-    let cleanup = cleanup_link(&device).await;
-    processor.disconnect();
-    cleanup?;
-    result.map(|_| true)
+    Err(first_error.unwrap_or("iPhoneを検出できません"))
+}
+
+/// How a session with one advertising device ended.
+enum SessionEnd {
+    /// The device was not authenticated as the registered iPhone (GATT setup or KK failed).
+    Unauthenticated(&'static str),
+    /// Stopped before KK for a reason unrelated to the device.
+    Stopped(&'static str),
+    /// KK authenticated the registered iPhone; the session ran and ended with this result.
+    Authenticated(Result<(), &'static str>),
 }
 
 const CLEANUP_INCOMPLETE: &str = "接続の終了を確認できません。アプリを再起動してください";
@@ -924,21 +972,29 @@ async fn connected_session(
     tx: Uuid,
     rx: Uuid,
     process_started: Instant,
-) -> Result<(), &'static str> {
-    let tx_char = find_characteristic(device, tx, "TXがありません")?;
-    let rx_char = find_characteristic(device, rx, "RXがありません")?;
-    let notifications = device
-        .notifications()
-        .await
-        .map_err(|_| "通知を受信できません")?;
-    device
-        .subscribe(&tx_char)
-        .await
-        .map_err(|_| "通知を購読できません")?;
+) -> SessionEnd {
+    let setup = async {
+        let tx_char = find_characteristic(device, tx, "TXがありません")?;
+        let rx_char = find_characteristic(device, rx, "RXがありません")?;
+        let notifications = device
+            .notifications()
+            .await
+            .map_err(|_| "通知を受信できません")?;
+        device
+            .subscribe(&tx_char)
+            .await
+            .map_err(|_| "通知を購読できません")?;
+        Ok::<_, &'static str>((tx_char, rx_char, notifications))
+    }
+    .await;
+    let (tx_char, rx_char, notifications) = match setup {
+        Ok(setup) => setup,
+        Err(reason) => return SessionEnd::Unauthenticated(reason),
+    };
     let link = Link::new(device, &rx_char, tx, notifications);
-    let result = active_session(app, shared, processor, link, process_started).await;
+    let end = active_session(app, shared, processor, link, process_started).await;
     let _ = tokio::time::timeout(Duration::from_secs(5), device.unsubscribe(&tx_char)).await;
-    result
+    end
 }
 
 /// Keeps macOS from throttling the hidden receiver while a session is active.
@@ -969,53 +1025,95 @@ fn message_type(bytes: &[u8]) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Authenticates the registered iPhone with Noise KK, then handles encrypted traffic only.
+/// Authenticates the registered (or provisional) iPhone with Noise KK, completes a provisional
+/// registration with `pair_recover`, then handles encrypted traffic only.
 async fn active_session<S: futures::Stream<Item = btleplug::api::ValueNotification> + Unpin>(
     app: &tauri::AppHandle,
     shared: &Shared,
     processor: &mut Processor<DesktopInput>,
     mut link: Link<'_, S>,
     process_started: Instant,
-) -> Result<(), &'static str> {
+) -> SessionEnd {
+    // Cleared before the registration is read: a later removal is seen by `peer_revoked`, with the
+    // request set.
+    shared.unpair_requested.store(false, Ordering::SeqCst);
     let (peer, recover) = {
         let guard = shared.credentials.lock().expect("credentials lock");
-        let registration = &guard.as_ref().ok_or(CREDENTIALS_UNAVAILABLE)?.registration;
-        let peer = *registration
-            .connectable_peer(credentials::now())
-            .ok_or(REGISTRATION_REQUIRED)?;
+        let Some(credentials) = guard.as_ref() else {
+            return SessionEnd::Stopped(CREDENTIALS_UNAVAILABLE);
+        };
+        let registration = &credentials.registration;
+        let Some(peer) = registration.connectable_peer(credentials::now()) else {
+            return SessionEnd::Stopped(REGISTRATION_REQUIRED);
+        };
         let recover = match registration {
             Registration::Provisional { transaction, .. } => Some(*transaction),
             _ => None,
         };
-        (peer, recover)
+        (*peer, recover)
     };
-    let keys = own_keys(shared)?;
-    shared.unpair_requested.store(false, Ordering::SeqCst);
-    update(app, shared, "reconnecting", "iPhoneを認証しています");
-    let mut session = secure_link::connect(&mut link, &keys, &peer).await?;
+    let keys = match own_keys(shared) {
+        Ok(keys) => keys,
+        Err(reason) => return SessionEnd::Stopped(reason),
+    };
+    update(
+        app,
+        shared,
+        "reconnecting",
+        if recover.is_some() {
+            RECOVERING_REGISTRATION
+        } else {
+            "iPhoneを認証しています"
+        },
+    );
+    let connected = secure_link::connect(&mut link, &keys, &peer).await;
     drop(keys);
+    let mut session = match connected {
+        Ok(session) => session,
+        Err(reason) => return SessionEnd::Unauthenticated(reason),
+    };
+    if peer_revoked(shared, &peer) {
+        return SessionEnd::Authenticated(
+            if send_unpair_if_requested(shared, &mut link, &mut session).await {
+                Ok(())
+            } else {
+                Err(REGISTRATION_REQUIRED)
+            },
+        );
+    }
     if let Some(transaction) = recover {
-        link.send_sealed(
-            &mut session,
-            &json!({"type": "pair_recover", "pairing_version": pocket_keys_receiver_core::secure::PAIRING_VERSION, "transaction": secure_link::encode_transaction(&transaction)}),
-        )
-        .await?;
-        let reply = link
-            .expect_sealed(
-                &mut session,
-                "pair_recovered",
-                tokio::time::Instant::now() + Duration::from_secs(10),
-            )
-            .await?;
-        if !secure_link::transaction_matches(&reply, &transaction) {
-            return Err(secure_link::PROTOCOL_ERROR);
+        if let Err(reason) =
+            recover_registration(shared, &mut link, &mut session, &transaction).await
+        {
+            return SessionEnd::Authenticated(Err(reason));
         }
         change_registration(shared, |registration| {
             registration
-                .commit(&transaction, credentials::now())
-                .map_err(|_| "登録を確定できません")
-        })?;
+                .recover(transaction, &proof, credentials::now())
+                .map_err(|error| match error {
+                    RegistrationError::ProofMismatch => RECOVERY_REJECTED,
+                    _ => "登録を確定できません",
+                })
+        }),
+        None => Err(RECOVERY_REJECTED),
+    };
+    if recovered == Err(RECOVERY_REJECTED) {
+        link.abort_sealed(session, "failed").await;
+        discard_provisional(shared, transaction);
     }
+    recovered
+}
+
+/// Handles encrypted traffic with the authenticated, registered iPhone `peer`.
+async fn serve_session<S: futures::Stream<Item = btleplug::api::ValueNotification> + Unpin>(
+    app: &tauri::AppHandle,
+    shared: &Shared,
+    processor: &mut Processor<DesktopInput>,
+    mut link: Link<'_, S>,
+    mut session: Session,
+    peer: &PublicKey,
+    process_started: Instant,
+) -> Result<(), &'static str> {
     let _activity = InputActivity::begin();
     let hello = json!({"type":"hello","version":2,"protocol_version":2,
         "specification_version":"2.7","application_version":env!("CARGO_PKG_VERSION"),"platform":if cfg!(target_os="macos") {"macOS"} else {"Windows"},
@@ -1032,11 +1130,20 @@ async fn active_session<S: futures::Stream<Item = btleplug::api::ValueNotificati
         .then(|| tokio::time::Instant::now() + Duration::from_secs(2));
     let mut heartbeat = tokio::time::interval(Duration::from_secs(30));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
+    'session: loop {
         if shared.suspended.load(Ordering::SeqCst) {
             break;
         }
         tokio::select! {
+            // A removal or stop request wins over frames that are already waiting.
+            biased;
+            _ = shared.wake.notified() => {
+                if peer_revoked(shared, peer) {
+                    send_unpair_if_requested(shared, &mut link, &mut session).await;
+                    break;
+                }
+                if connection_stopped(shared) { break; }
+            }
             _ = heartbeat.tick() => {},
             _ = async {
                 if let Some(at) = hide_at { tokio::time::sleep_until(at).await; }
@@ -1046,13 +1153,6 @@ async fn active_session<S: futures::Stream<Item = btleplug::api::ValueNotificati
                 if shared.hide_after_connect.swap(false, Ordering::SeqCst) {
                     if let Some(window) = app.get_webview_window("main") { let _ = window.hide(); }
                 }
-            }
-            _ = shared.wake.notified() => {
-                if shared.unpair_requested.swap(false, Ordering::SeqCst) {
-                    let _ = link.send_sealed(&mut session, &json!({"type": "unpair", "pairing_version": pocket_keys_receiver_core::secure::PAIRING_VERSION})).await;
-                    break;
-                }
-                if shared.quitting.load(Ordering::SeqCst) || shared.suspended.load(Ordering::SeqCst) || !shared.status.lock().expect("status lock").auto_reconnect { break; }
             }
             item = link.notifications.next() => {
                 let Some(first) = item else { break; };
@@ -1072,6 +1172,10 @@ async fn active_session<S: futures::Stream<Item = btleplug::api::ValueNotificati
                                 })?;
                                 update(app, shared, "disconnected", "iPhoneで登録が解除されました");
                                 return Ok(());
+                            }
+                            if peer_revoked(shared, peer) {
+                                send_unpair_if_requested(shared, &mut link, &mut session).await;
+                                break 'session;
                             }
                             if let Some(ack) = processor.receive_message(&bytes, process_started.elapsed().as_millis() as u64) {
                                 let processing_ms = processing_started.elapsed().as_millis() as u64;
@@ -1189,6 +1293,7 @@ fn pin_remaining(shared: &Shared) -> Duration {
         })
 }
 
+/// `begun` is set to the transaction once its provisional registration was saved.
 async fn pair_device(
     app: &tauri::AppHandle,
     shared: &Shared,
@@ -1196,9 +1301,8 @@ async fn pair_device(
     id: &str,
     pin: &Pin,
     deadline: tokio::time::Instant,
+    begun: &mut Option<TransactionId>,
 ) -> Result<(), &'static str> {
-    let tx = Uuid::parse_str(TX_UUID).map_err(|_| "設定エラー")?;
-    let rx = Uuid::parse_str(RX_UUID).map_err(|_| "設定エラー")?;
     let device = adapter
         .peripherals()
         .await
@@ -1226,7 +1330,7 @@ async fn pair_device(
     .await;
     let result = match linked {
         Ok(()) => tokio::select! {
-            result = pair_on_device(app, shared, &device, tx, rx, pin, deadline) => result,
+            result = pair_on_device(app, shared, &device, pin, deadline, begun) => result,
             _ = pairing_cancelled(shared) => Err(PAIRING_CANCELLED),
         },
         Err(reason) => Err(reason),
@@ -1235,16 +1339,17 @@ async fn pair_device(
     result
 }
 
-/// CPace + XXpsk3, provisional registration, then the encrypted commit exchange.
+/// CPace + XXpsk0, provisional registration, then the encrypted commit exchange.
 async fn pair_on_device(
     app: &tauri::AppHandle,
     shared: &Shared,
     device: &btleplug::platform::Peripheral,
-    tx: Uuid,
-    rx: Uuid,
     pin: &Pin,
     deadline: tokio::time::Instant,
+    begun: &mut Option<TransactionId>,
 ) -> Result<(), &'static str> {
+    let tx = Uuid::parse_str(TX_UUID).map_err(|_| "設定エラー")?;
+    let rx = Uuid::parse_str(RX_UUID).map_err(|_| "設定エラー")?;
     let tx_char = find_characteristic(device, tx, "TXがありません")?;
     let rx_char = find_characteristic(device, rx, "RXがありません")?;
     let notifications = device
@@ -1262,16 +1367,25 @@ async fn pair_on_device(
     drop(keys);
     let answered = run.answered;
     let outcome = async {
-        let (peer, transaction, mut session) = run.result?;
+        let secure_link::Paired {
+            peer,
+            transaction,
+            proof,
+            mut session,
+        } = run.result?;
         let remaining = pin_remaining(shared);
         change_registration(shared, |registration| {
             registration
-                .begin(peer, transaction, remaining, credentials::now())
+                .begin(peer, transaction, proof, remaining, credentials::now())
                 .map_err(|_| "登録済みのiPhoneがあります")
         })?;
+        *begun = Some(transaction);
         link.send_sealed(
             &mut session,
-            &json!({"type": "pair_commit", "pairing_version": pocket_keys_receiver_core::secure::PAIRING_VERSION, "transaction": secure_link::encode_transaction(&transaction)}),
+            &secure_link::pairing_message(
+                "pair_commit",
+                json!({"transaction": secure_link::encode_transaction(&transaction)}),
+            ),
         )
         .await?;
         let reply = link
@@ -1291,7 +1405,9 @@ async fn pair_on_device(
         })
     }
     .await;
-    if outcome.is_err() && answered {
+    // Once the provisional registration exists the PIN was proven; a later failure is recovered
+    // with KK instead of counting against the PIN.
+    if outcome.is_err() && answered && begun.is_none() {
         record_pin_failure(shared);
     }
     outcome
@@ -1397,8 +1513,11 @@ async fn pairing_step(
                 }
                 None => return,
             };
+            let mut begun = None;
             let result = match get_adapter(cache).await {
-                Ok(adapter) => pair_device(app, shared, &adapter, &id, &pin, deadline).await,
+                Ok(adapter) => {
+                    pair_device(app, shared, &adapter, &id, &pin, deadline, &mut begun).await
+                }
                 Err(reason) => Err(reason),
             };
             match result {
@@ -1717,6 +1836,7 @@ fn main() {
             credentials: Mutex::new(None),
             pairing: Mutex::new(None),
             unpair_requested: AtomicBool::new(false),
+            last_authenticated: Mutex::new(None),
         }))
         .invoke_handler(tauri::generate_handler![
             get_status,

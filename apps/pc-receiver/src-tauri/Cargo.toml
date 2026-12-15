@@ -21,8 +21,13 @@ serde_json = "1"
 uuid = "1"
 enigo = { version = "0.6.1", default-features = false }
 base64 = "0.22"
-keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native"] }
 zeroize = "1"
+
+[target.'cfg(not(windows))'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri-plugin-updater = "2"

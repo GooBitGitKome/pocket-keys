@@ -10,7 +10,7 @@ use btleplug::{
 use futures::{Stream, StreamExt};
 use pocket_keys_receiver_core::{
     framing,
-    pairing::{Pin, PublicKey, TransactionId},
+    pairing::{Pin, PublicKey, RECOVERY_PROOF_BYTES, RecoveryProof, TransactionId},
     secure::{self, Handshake, PcPake, SecureError, Session, StaticKeys},
 };
 use serde_json::{Value, json};
@@ -62,10 +62,7 @@ impl<'a, S: Stream<Item = ValueNotification> + Unpin> Link<'a, S> {
 
     /// Pre-authentication JSON written to RX.
     pub async fn send_json(&mut self, kind: &str, fields: Value) -> Result<(), &'static str> {
-        let mut message = json!({"type": kind, "pairing_version": secure::PAIRING_VERSION});
-        if let (Some(target), Value::Object(extra)) = (message.as_object_mut(), fields) {
-            target.extend(extra);
-        }
+        let message = pairing_message(kind, fields);
         self.write(&serde_json::to_vec(&message).map_err(|_| WRITE_FAILED)?)
             .await
     }
@@ -73,6 +70,16 @@ impl<'a, S: Stream<Item = ValueNotification> + Unpin> Link<'a, S> {
     pub async fn abort(&mut self, reason: &str) {
         let _ = self
             .send_json("pair_abort", json!({"reason": reason}))
+            .await;
+    }
+
+    /// `pair_abort` inside an authenticated session.
+    pub async fn abort_sealed(&mut self, session: &mut Session, reason: &str) {
+        let _ = self
+            .send_sealed(
+                session,
+                &pairing_message("pair_abort", json!({"reason": reason})),
+            )
             .await;
     }
 
@@ -153,7 +160,7 @@ impl<'a, S: Stream<Item = ValueNotification> + Unpin> Link<'a, S> {
         item.uuid == self.tx
     }
 
-    /// Next decrypted JSON message of the expected type.
+    /// Next decrypted pairing JSON message of the expected type.
     pub async fn expect_sealed(
         &mut self,
         session: &mut Session,
@@ -166,6 +173,9 @@ impl<'a, S: Stream<Item = ValueNotification> + Unpin> Link<'a, S> {
                 continue;
             };
             let value: Value = serde_json::from_slice(&bytes).map_err(|_| PROTOCOL_ERROR)?;
+            if value["pairing_version"].as_u64() != Some(secure::PAIRING_VERSION as u64) {
+                return Err(PROTOCOL_ERROR);
+            }
             return match value["type"].as_str() {
                 Some(t) if t == kind => Ok(value),
                 Some("pair_abort") => Err(PEER_ABORTED),
@@ -173,6 +183,15 @@ impl<'a, S: Stream<Item = ValueNotification> + Unpin> Link<'a, S> {
             };
         }
     }
+}
+
+/// Pairing JSON of `kind` with `pairing_version` and the given extra fields.
+pub fn pairing_message(kind: &str, fields: Value) -> Value {
+    let mut message = json!({"type": kind, "pairing_version": secure::PAIRING_VERSION});
+    if let (Some(target), Value::Object(extra)) = (message.as_object_mut(), fields) {
+        target.extend(extra);
+    }
+    message
 }
 
 fn decode_field(value: &Value, name: &str) -> Result<Vec<u8>, &'static str> {
@@ -188,14 +207,28 @@ pub fn transaction_matches(value: &Value, transaction: &TransactionId) -> bool {
     decode_field(value, "transaction").is_ok_and(|bytes| bytes == transaction)
 }
 
-/// Result of one CPace + XXpsk3 run. `answered` is true once the iPhone sent its CPace reply,
-/// after which any failure counts against the PIN.
-pub struct PairingRun {
-    pub answered: bool,
-    pub result: Result<(PublicKey, TransactionId, Session), &'static str>,
+/// The `proof` field of `pair_recovered`: exactly one recovery proof, unpadded base64url.
+pub fn decode_proof(value: &Value) -> Result<RecoveryProof, &'static str> {
+    let bytes = zeroize::Zeroizing::new(decode_field(value, "proof")?);
+    <[u8; RECOVERY_PROOF_BYTES]>::try_from(bytes.as_slice()).map_err(|_| PROTOCOL_ERROR)
 }
 
-/// Runs CPace (PC initiator) then XXpsk3. `deadline` is the PIN expiry.
+/// A finished registration handshake. `proof` is `Handshake::recovery_proof` for `transaction`.
+pub struct Paired {
+    pub peer: PublicKey,
+    pub transaction: TransactionId,
+    pub proof: RecoveryProof,
+    pub session: Session,
+}
+
+/// Result of one CPace + XXpsk0 run. `answered` is true once the iPhone sent its CPace reply,
+/// after which a failure before the provisional registration counts against the PIN.
+pub struct PairingRun {
+    pub answered: bool,
+    pub result: Result<Paired, &'static str>,
+}
+
+/// Runs CPace (PC initiator) then XXpsk0. `deadline` is the PIN expiry.
 pub async fn pair<S: Stream<Item = ValueNotification> + Unpin>(
     link: &mut Link<'_, S>,
     pin: &Pin,
@@ -232,10 +265,18 @@ pub async fn pair<S: Stream<Item = ValueNotification> + Unpin>(
             .read(&decode_field(&second, "noise")?)
             .map_err(|_| CRYPTO_FAILED)?;
         let third = handshake.write().map_err(|_| CRYPTO_FAILED)?;
+        let proof = handshake
+            .recovery_proof(&transaction)
+            .map_err(|_| CRYPTO_FAILED)?;
         link.send_json("pair_noise", json!({"noise": B64.encode(third)}))
             .await?;
         let (peer, session) = handshake.finish().map_err(|_| CRYPTO_FAILED)?;
-        Ok((peer, transaction, session))
+        Ok(Paired {
+            peer,
+            transaction,
+            proof,
+            session,
+        })
     }
     .await;
     PairingRun { answered, result }

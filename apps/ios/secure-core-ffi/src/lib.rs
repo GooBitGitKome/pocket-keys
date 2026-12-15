@@ -5,7 +5,9 @@
 //! The declarations are mirrored in `include/pocket_keys_secure.h`.
 #![allow(clippy::missing_safety_doc)]
 
-use pocket_keys_receiver_core::pairing::{Pin, PUBLIC_KEY_BYTES, TRANSACTION_ID_BYTES};
+use pocket_keys_receiver_core::pairing::{
+    Pin, TransactionId, PUBLIC_KEY_BYTES, RECOVERY_PROOF_BYTES, TRANSACTION_ID_BYTES,
+};
 use pocket_keys_receiver_core::secure::{
     chunk_record, ChunkAssembler, Handshake, PhonePake, SecureError, Session, StaticKeys,
     CPACE_TAG_BYTES,
@@ -54,11 +56,20 @@ impl PkBuffer {
         len: 0,
     };
 
-    fn new(bytes: Vec<u8>) -> Self {
-        if bytes.is_empty() {
+    /// Never reallocates in place: `into_boxed_slice` would shrink spare capacity with `realloc`,
+    /// which may leave plaintext in freed memory. Such a buffer is copied into an exact allocation
+    /// and the original (including its spare capacity) is wiped before it is dropped.
+    fn new(mut bytes: Vec<u8>) -> Self {
+        let boxed: Box<[u8]> = if bytes.len() == bytes.capacity() {
+            bytes.into_boxed_slice()
+        } else {
+            let exact = Box::from(bytes.as_slice());
+            bytes.zeroize();
+            exact
+        };
+        if boxed.is_empty() {
             return Self::EMPTY;
         }
-        let boxed = bytes.into_boxed_slice();
         let len = boxed.len();
         Self {
             ptr: Box::into_raw(boxed).cast::<u8>(),
@@ -249,7 +260,7 @@ pub unsafe extern "C" fn pk_phone_pake_transaction(state: *const PkPhonePake, ou
 }
 
 /// Consumes `state` (always freed). Verifies the PC's `pair_confirm` tag and, on success, returns the
-/// XXpsk3 registration handshake (responder) for `keys`. The PSK never leaves the library.
+/// XXpsk0 registration handshake (responder) for `keys`. The PSK never leaves the library.
 #[no_mangle]
 pub unsafe extern "C" fn pk_phone_pake_confirm(
     state: *mut PkPhonePake,
@@ -311,7 +322,8 @@ pub unsafe extern "C" fn pk_handshake_session_accept(
     }
 }
 
-/// Processes the next handshake message from the PC.
+/// Processes the next handshake message from the PC. Any failure closes the handshake: later calls
+/// return `PK_ERR_CLOSED`.
 #[no_mangle]
 pub unsafe extern "C" fn pk_handshake_read(
     handshake: *mut PkHandshake,
@@ -351,6 +363,35 @@ pub unsafe extern "C" fn pk_handshake_write(
 #[no_mangle]
 pub unsafe extern "C" fn pk_handshake_is_finished(handshake: *const PkHandshake) -> bool {
     !handshake.is_null() && (*handshake).0.is_finished()
+}
+
+/// Writes the 32-byte recovery proof of a finished registration handshake for its 16-byte
+/// `transaction`. Call after the last message and before `pk_handshake_finish`; both sides compute
+/// the same value only if they completed XXpsk0 with the same PSK.
+#[no_mangle]
+pub unsafe extern "C" fn pk_handshake_recovery_proof(
+    handshake: *const PkHandshake,
+    transaction: *const u8,
+    transaction_len: usize,
+    out: *mut u8,
+) -> i32 {
+    let Some(transaction) = input(transaction, transaction_len) else {
+        return PK_ERR_ARGUMENT;
+    };
+    if handshake.is_null() || out.is_null() {
+        return PK_ERR_ARGUMENT;
+    }
+    let Ok(transaction) = <&TransactionId>::try_from(transaction) else {
+        return PK_ERR_ARGUMENT;
+    };
+    match (*handshake).0.recovery_proof(transaction) {
+        Ok(mut proof) => {
+            ptr::copy_nonoverlapping(proof.as_ptr(), out, RECOVERY_PROOF_BYTES);
+            proof.zeroize();
+            PK_OK
+        }
+        Err(e) => code(e),
+    }
 }
 
 /// Consumes `handshake` (always freed). Writes the authenticated PC static key (32 bytes) and returns

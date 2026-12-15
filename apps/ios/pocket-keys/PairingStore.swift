@@ -8,7 +8,9 @@ struct PairingStore {
 
     private static let service = "com.kome.VirtualKeyboard.pairing"
     private static let identityAccount = "identity"
-    private static let registrationAccount = "registration"
+    private static let registrationAccount = "registration-v2"
+    /// Registrations made with the XXpsk3 protocol. They are not trusted and never migrated.
+    private static let legacyRegistrationAccount = "registration"
 
     /// Existing identity, or nil if none has been created yet.
     func loadIdentity() throws -> StaticKeyPair? {
@@ -24,6 +26,7 @@ struct PairingStore {
     }
 
     func loadRegistration() throws -> PairingRegistration {
+        try delete(Self.legacyRegistrationAccount)
         guard let data = try read(Self.registrationAccount) else { return .none }
         guard let registration = try? JSONDecoder().decode(PairingRegistration.self, from: data),
               registration.isWellFormed else { throw Failure.corrupt }

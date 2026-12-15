@@ -25,6 +25,7 @@
 #define PK_PRIVATE_KEY_BYTES 32
 #define PK_TRANSACTION_ID_BYTES 16
 #define PK_CPACE_TAG_BYTES 64
+#define PK_RECOVERY_PROOF_BYTES 32
 
 typedef struct PKStaticKeys PKStaticKeys;
 typedef struct PKPhonePake PKPhonePake;
@@ -53,7 +54,7 @@ int32_t pk_phone_pake_respond(const uint8_t *_Nullable pin, size_t pin_len,
                               PKPhonePake *_Nullable *_Nonnull out_state, PKBuffer *out_message,
                               uint8_t *out_tag /* 64 bytes */);
 int32_t pk_phone_pake_transaction(const PKPhonePake *state, uint8_t *out /* 16 bytes */);
-/* Consumes state. On success returns the XXpsk3 registration handshake (responder) for keys. */
+/* Consumes state. On success returns the XXpsk0 registration handshake (responder) for keys. */
 int32_t pk_phone_pake_confirm(PKPhonePake *state, const uint8_t *_Nullable pc_tag, size_t pc_tag_len,
                               const PKStaticKeys *keys, PKHandshake *_Nullable *_Nonnull out_handshake);
 void pk_phone_pake_free(PKPhonePake *_Nullable state);
@@ -61,9 +62,13 @@ void pk_phone_pake_free(PKPhonePake *_Nullable state);
 /* Noise KK responder for session_start, bound to the registered PC public key. */
 int32_t pk_handshake_session_accept(const PKStaticKeys *keys, const uint8_t *_Nullable peer_public_key,
                                     size_t peer_public_key_len, PKHandshake *_Nullable *_Nonnull out);
+/* Any read/write failure closes the handshake; later calls return PK_ERR_CLOSED. */
 int32_t pk_handshake_read(PKHandshake *handshake, const uint8_t *_Nullable message, size_t message_len);
 int32_t pk_handshake_write(PKHandshake *handshake, PKBuffer *out);
 bool pk_handshake_is_finished(const PKHandshake *handshake);
+/* Registration only: after the handshake finished and before pk_handshake_finish. transaction is 16 bytes. */
+int32_t pk_handshake_recovery_proof(const PKHandshake *handshake, const uint8_t *_Nullable transaction,
+                                    size_t transaction_len, uint8_t *out /* 32 bytes */);
 /* Consumes handshake. Writes the authenticated PC static key. */
 int32_t pk_handshake_finish(PKHandshake *handshake, uint8_t *out_peer_public_key /* 32 bytes */,
                             PKSession *_Nullable *_Nonnull out_session);

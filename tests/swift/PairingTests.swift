@@ -68,6 +68,14 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual((committed["transaction"] as? String).flatMap(Base64URL.decode), Data(repeating: 5, count: 16))
         XCTAssertEqual(object(String(decoding: PairingOutbound.pairAbort(.cancelled).json(), as: UTF8.self))["reason"] as? String,
                        "cancelled")
+
+        let proof = Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &* 9 &+ 250) })
+        let recovered = object(String(decoding: PairingOutbound.pairRecovered(transaction: Data(repeating: 6, count: 16),
+                                                                               proof: proof).json(), as: UTF8.self))
+        XCTAssertEqual(recovered["type"] as? String, "pair_recovered")
+        XCTAssertEqual(recovered["pairing_version"] as? Int, 1)
+        XCTAssertEqual((recovered["transaction"] as? String).flatMap(Base64URL.decode), Data(repeating: 6, count: 16))
+        XCTAssertEqual((recovered["proof"] as? String).flatMap(Base64URL.decode), proof)
     }
 
     func testPlainPairingMessageChunksReassembleWithMatchingToken() throws {
@@ -84,20 +92,26 @@ final class PairingTests: XCTestCase {
     func testRegistrationStatesExpireAndOnlyCommittedKeysOpenSessions() throws {
         let peer = Data(repeating: 7, count: 32)
         let transaction = Data(repeating: 1, count: 16)
+        let proof = Data(repeating: 3, count: 32)
         let now = Date(timeIntervalSince1970: 1_000_000)
-        let provisional = PairingRegistration.provisional(peer: peer, transaction: transaction,
+        let provisional = PairingRegistration.provisional(peer: peer, transaction: transaction, proof: proof,
                                                           expiresAt: now.addingTimeInterval(Pairing.pinLifetime))
         XCTAssertNil(provisional.sessionPeer)
         XCTAssertEqual(provisional.current(at: now), provisional)
         XCTAssertEqual(provisional.current(at: now.addingTimeInterval(Pairing.pinLifetime)), PairingRegistration.none)
 
-        let registered = PairingRegistration.registered(peer: peer, transaction: transaction)
+        let registered = PairingRegistration.registered(peer: peer, transaction: transaction, proof: proof)
         XCTAssertEqual(registered.sessionPeer, peer)
         XCTAssertEqual(registered.current(at: .distantFuture), registered)
         for state in [PairingRegistration.none, provisional, registered] {
             XCTAssertEqual(try JSONDecoder().decode(PairingRegistration.self, from: JSONEncoder().encode(state)), state)
         }
-        XCTAssertFalse(PairingRegistration.registered(peer: Data(count: 31), transaction: transaction).isWellFormed)
-        XCTAssertFalse(PairingRegistration.provisional(peer: peer, transaction: Data(count: 15), expiresAt: now).isWellFormed)
+        XCTAssertTrue(provisional.isWellFormed && registered.isWellFormed)
+        XCTAssertFalse(PairingRegistration.registered(peer: Data(count: 31), transaction: transaction, proof: proof).isWellFormed)
+        XCTAssertFalse(PairingRegistration.provisional(peer: peer, transaction: Data(count: 15), proof: proof,
+                                                       expiresAt: now).isWellFormed)
+        XCTAssertFalse(PairingRegistration.registered(peer: peer, transaction: transaction, proof: Data(count: 31)).isWellFormed)
+        XCTAssertFalse(PairingRegistration.provisional(peer: peer, transaction: transaction, proof: Data(),
+                                                       expiresAt: now).isWellFormed)
     }
 }

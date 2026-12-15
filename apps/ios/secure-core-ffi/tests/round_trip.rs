@@ -70,6 +70,16 @@ fn hs_write(hs: *mut PkHandshake) -> Vec<u8> {
     take(out)
 }
 
+fn hs_proof(hs: *const PkHandshake, transaction: &[u8]) -> Result<[u8; 32], i32> {
+    let mut out = [0u8; 32];
+    match unsafe {
+        pk_handshake_recovery_proof(hs, transaction.as_ptr(), transaction.len(), out.as_mut_ptr())
+    } {
+        PK_OK => Ok(out),
+        status => Err(status),
+    }
+}
+
 fn hs_finish(hs: *mut PkHandshake) -> ([u8; 32], *mut PkSession) {
     let mut peer = [0u8; 32];
     let mut session = ptr::null_mut();
@@ -189,7 +199,7 @@ fn pc_to_phone(
     Ok(opened)
 }
 
-/// Full CPace + XXpsk3 registration; returns PC keys, PC session and phone session.
+/// Full CPace + XXpsk0 registration; returns PC keys, PC session and phone session.
 fn register(
     phone: &Phone,
     pc_pin: &str,
@@ -230,6 +240,9 @@ fn register(
     pc_hs.read(&hs_write(phone_hs)).unwrap();
     assert_eq!(hs_read(phone_hs, &pc_hs.write().unwrap()), PK_OK);
     assert!(unsafe { pk_handshake_is_finished(phone_hs) });
+    let pc_proof = pc_hs.recovery_proof(&transaction).unwrap();
+    assert_eq!(hs_proof(phone_hs, &transaction), Ok(pc_proof));
+    assert_eq!(hs_proof(phone_hs, &transaction[..15]), Err(PK_ERR_ARGUMENT));
     let (pc_sees, pc_session) = pc_hs.finish().unwrap();
     let (phone_sees, phone_session) = hs_finish(phone_hs);
     assert_eq!(pc_sees, phone.public());
@@ -277,6 +290,47 @@ fn wrong_pin_fails_and_forged_pc_tag_is_rejected() {
         PK_ERR_KEY_CONFIRMATION
     );
     assert!(hs.is_null());
+}
+
+#[test]
+fn responder_with_another_psk_rejects_message_one_and_closes() {
+    let phone = Phone::new();
+    let pin = Pin::parse("314159").unwrap();
+    // The phone confirms CPace with PC A, so its registration handshake holds A's PSK.
+    let pc_a = PcPake::start(&pin).unwrap();
+    let (state, message, tag) = respond("314159", &pc_a.message).unwrap();
+    let (pc_tag, _) = pc_a.finish(message, &tag).unwrap();
+    let mut phone_hs = ptr::null_mut();
+    assert_eq!(
+        unsafe {
+            pk_phone_pake_confirm(
+                state,
+                pc_tag.as_ptr(),
+                pc_tag.len(),
+                phone.keys,
+                &mut phone_hs,
+            )
+        },
+        PK_OK
+    );
+
+    // PC B finished its own CPace run (same PIN, different key) and starts XXpsk0 with that PSK.
+    let pc_b = PcPake::start(&pin).unwrap();
+    let transaction = pc_b.transaction;
+    let (other, message, tag) = respond("314159", &pc_b.message).unwrap();
+    unsafe { pk_phone_pake_free(other) };
+    let (_, psk_b) = pc_b.finish(message, &tag).unwrap();
+    let mut pc_hs = Handshake::pc_register(&StaticKeys::generate().unwrap(), &psk_b).unwrap();
+
+    assert_eq!(hs_read(phone_hs, &pc_hs.write().unwrap()), PK_ERR_NOISE);
+    let mut out = PkBuffer {
+        ptr: ptr::null_mut(),
+        len: 0,
+    };
+    assert_eq!(unsafe { pk_handshake_write(phone_hs, &mut out) }, PK_ERR_CLOSED);
+    assert!(out.ptr.is_null());
+    assert_eq!(hs_proof(phone_hs, &transaction), Err(PK_ERR_CLOSED));
+    unsafe { pk_handshake_free(phone_hs) };
 }
 
 #[test]

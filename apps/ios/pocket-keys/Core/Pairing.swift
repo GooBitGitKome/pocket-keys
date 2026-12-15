@@ -10,6 +10,7 @@ enum Pairing {
     static let publicKeyBytes = 32
     static let transactionBytes = 16
     static let cpaceTagBytes = 64
+    static let recoveryProofBytes = 32
     /// Noise messages never exceed 65,535 bytes.
     static let maxNoiseBytes = 65_535
 
@@ -90,7 +91,7 @@ enum PairingOutbound: Equatable {
     case sessionAccept(noise: Data)
     case pairAbort(PairingAbortReason)
     case pairCommitted(transaction: Data)
-    case pairRecovered(transaction: Data)
+    case pairRecovered(transaction: Data, proof: Data)
     case unpair
 
     func json(id: UUID = UUID()) -> Data {
@@ -103,8 +104,9 @@ enum PairingOutbound: Equatable {
         case let .pairAbort(reason): object["type"] = "pair_abort"; object["reason"] = reason.rawValue
         case let .pairCommitted(transaction):
             object["type"] = "pair_committed"; object["transaction"] = Base64URL.encode(transaction)
-        case let .pairRecovered(transaction):
+        case let .pairRecovered(transaction, proof):
             object["type"] = "pair_recovered"; object["transaction"] = Base64URL.encode(transaction)
+            object["proof"] = Base64URL.encode(proof)
         case .unpair: object["type"] = "unpair"
         }
         // Only strings and integers: serialization cannot fail.
@@ -113,31 +115,33 @@ enum PairingOutbound: Equatable {
 }
 
 /// The iPhone's single-PC registration, stored in the Keychain. States advance none → provisional →
-/// registered, each persisted before the next message is sent.
+/// registered, each persisted before the next message is sent. `proof` is the registration handshake's
+/// recovery proof, returned in `pair_recovered` so the PC can check that this iPhone finished the same run.
 enum PairingRegistration: Codable, Equatable {
     case none
-    /// XXpsk3 finished; waiting for the encrypted `pair_commit`. Never trusted for KK sessions.
-    case provisional(peer: Data, transaction: Data, expiresAt: Date)
-    /// Committed. The transaction is kept to answer the PC's KK-authenticated `pair_recover`.
-    case registered(peer: Data, transaction: Data)
+    /// XXpsk0 finished; waiting for the encrypted `pair_commit`. Never trusted for KK sessions.
+    case provisional(peer: Data, transaction: Data, proof: Data, expiresAt: Date)
+    /// Committed. Transaction and proof are kept to answer the PC's KK-authenticated `pair_recover`.
+    case registered(peer: Data, transaction: Data, proof: Data)
 
     var isWellFormed: Bool {
         switch self {
         case .none: return true
-        case let .provisional(peer, transaction, _), let .registered(peer, transaction):
+        case let .provisional(peer, transaction, proof, _), let .registered(peer, transaction, proof):
             return peer.count == Pairing.publicKeyBytes && transaction.count == Pairing.transactionBytes
+                && proof.count == Pairing.recoveryProofBytes
         }
     }
 
     /// Drops a provisional registration once its PIN window has passed.
     func current(at now: Date) -> PairingRegistration {
-        if case let .provisional(_, _, expiresAt) = self, now >= expiresAt { return .none }
+        if case let .provisional(_, _, _, expiresAt) = self, now >= expiresAt { return .none }
         return self
     }
 
     /// PC key accepted for a Noise KK session: only a committed registration.
     var sessionPeer: Data? {
-        if case let .registered(peer, _) = self { return peer }
+        if case let .registered(peer, _, _) = self { return peer }
         return nil
     }
 

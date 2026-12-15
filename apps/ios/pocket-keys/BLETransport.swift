@@ -10,6 +10,12 @@ import Foundation
     static let rxUUID = CBUUID(string: "B8300003-8AEE-4B2C-9DA7-50E441934D31")
     static let statusUUID = CBUUID(string: "B8300004-8AEE-4B2C-9DA7-50E441934D31")
     static let maxWriteBytes = 512
+    /// Longest wait in each unauthenticated stage other than PIN entry, which lasts until the PIN expires.
+    static let stageLimit: TimeInterval = 15
+    /// Longest wait for the final frames of a closed link to be queued before the central is released.
+    static let closeFlushLimit: TimeInterval = 5
+    /// After the user cancels a PIN prompt, `pair_start` is answered with `busy` for this long.
+    static let cancelCooldown: TimeInterval = 5
     var onConnectionChange: ((ConnectionState) -> Void)?
     var onAck: ((AckMessage) -> Void)?
     var onStatus: ((String?) -> Void)?
@@ -23,15 +29,15 @@ import Foundation
         case awaitingPIN(pcMessage: Data, expiresAt: Date)
         case awaitingConfirm(PhonePairing, expiresAt: Date)
         case registering(NoiseHandshake, transaction: Data, expiresAt: Date)
-        case awaitingCommit(SecureSession, peer: Data, transaction: Data)
+        case awaitingCommit(SecureSession, peer: Data, transaction: Data, proof: Data)
         /// Noise KK with the registered PC; `ready` becomes true on the encrypted hello.
         case session(SecureSession)
-        /// Finished or failed; everything is refused until the PC disconnects.
+        /// Finished or failed; the central is released once the last queued frames are sent.
         case closed
 
         var secureSession: SecureSession? {
             switch self {
-            case let .awaitingCommit(session, _, _), let .session(session): return session
+            case let .awaitingCommit(session, _, _, _), let .session(session): return session
             default: return nil
             }
         }
@@ -54,7 +60,11 @@ import Foundation
     private var running = false
     private var ready = false
     private var hasConnected = false
-    private var link: Link = .idle
+    /// Every stage change re-arms (or cancels) the release timer.
+    private var link: Link = .idle { didSet { scheduleRelease() } }
+    private let scheduler = TaskScheduler()
+    private var releaseTimer: Cancellation?
+    private var pairStartRefusedUntil = Date.distantPast
     /// Frames in send order. Sealed records consume Noise nonces, so queued frames are never dropped
     /// while the connection lasts; only the completion callback can be cancelled.
     private var outbox: [Data] = []
@@ -112,6 +122,7 @@ import Foundation
         }
         if nextFrame == outbox.count { outbox.removeAll(); nextFrame = 0 }
         finished?(.success(()))
+        if case .closed = link, outbox.isEmpty { release() }
     }
 
     /// Pre-session pairing messages travel as plaintext V2 chunks.
@@ -158,7 +169,8 @@ import Foundation
         if wasPrompting { pairing.dismissPIN() }
     }
 
-    /// Ends the secure link for this connection; the PC must reconnect with a new handshake.
+    /// Ends the secure link for this connection; the PC must reconnect with a new handshake. Frames
+    /// already queued (e.g. `pair_committed`) are still sent, then the central is released.
     private func close(_ status: String?) {
         let wasReady = ready
         ready = false; link = .closed; cancelPending()
@@ -168,6 +180,41 @@ import Foundation
         if wasReady {
             onPeerVersion?(nil)
             onConnectionChange?(.reconnecting)
+        }
+        drain()
+    }
+
+    /// Stops serving the current central and advertises again. A peripheral cannot disconnect a
+    /// central; later writes from it fail the identifier check. The visible status is kept.
+    private func release() {
+        central = nil; resetConnection()
+        onConnectionChange?(hasConnected ? .reconnecting : .disconnected); advertise()
+    }
+
+    /// Bounds how long a central may hold this iPhone without an authenticated session.
+    private func scheduleRelease() {
+        releaseTimer?.cancel(); releaseTimer = nil
+        guard central != nil, !ready else { return }
+        let limit: TimeInterval
+        switch link {
+        case let .awaitingPIN(_, expiresAt): limit = max(0, expiresAt.timeIntervalSinceNow)
+        case .closed: limit = Self.closeFlushLimit
+        default: limit = Self.stageLimit
+        }
+        releaseTimer = scheduler.schedule(after: limit) { [weak self] in self?.stageExpired() }
+    }
+
+    private func stageExpired() {
+        switch link {
+        case .awaitingPIN:
+            enqueuePlain(.pairAbort(.expired)); close(Self.abortMessage(.expired))
+        case .awaitingConfirm, .registering:
+            enqueuePlain(.pairAbort(.failed)); close("PCから応答がないため、ペアリングを中断しました")
+        case let .awaitingCommit(session, _, _, _):
+            enqueueSecure(PairingOutbound.pairAbort(.failed).json(), session)
+            close("PCから応答がないため、ペアリングを中断しました")
+        case .idle, .session, .closed:
+            release()
         }
     }
 
@@ -213,8 +260,8 @@ import Foundation
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral,
                            didSubscribeTo characteristic: CBCharacteristic) {
         guard running, characteristic.uuid == Self.txUUID, self.central == nil else { return }
-        resetConnection()
-        self.central = central; peripheral.stopAdvertising()
+        // Set the central first so the reset arms the release timer for it.
+        self.central = central; resetConnection(); peripheral.stopAdvertising()
         onConnectionChange?(hasConnected ? .reconnecting : .connecting)
     }
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral,
@@ -226,8 +273,7 @@ import Foundation
         case .session: onStatus?(nil)
         case .idle, .closed: break
         }
-        self.central = nil; resetConnection()
-        onConnectionChange?(hasConnected ? .reconnecting : .disconnected); advertise()
+        release()
     }
     func peripheralManagerIsReady(toUpdateSubscribers peripheral: CBPeripheralManager) { drain() }
 
@@ -238,6 +284,8 @@ import Foundation
         handlingWrite = true
         var result: CBATTError.Code = .success
         for request in requests {
+            // Only the one held central is served, so no other central can start pairing while a
+            // PIN prompt is open; released centrals are refused here too.
             guard running, request.central.identifier == central?.identifier else {
                 result = .insufficientAuthorization; break
             }
@@ -289,13 +337,15 @@ import Foundation
     }
 
     private func beginPairing(_ cpace: Data) {
+        // A cancelled prompt is not reopened right away, whoever asks.
+        guard Date() >= pairStartRefusedUntil else { enqueuePlain(.pairAbort(.busy)); return }
         guard let registration = pairing.load() else {
-            enqueuePlain(.pairAbort(.failed)); link = .idle
+            enqueuePlain(.pairAbort(.failed)); link = .idle; pairing.dismissPIN()
             onStatus?("登録情報を読み込めません。iPhoneのロックを解除してから再試行してください"); return
         }
         guard !registration.isRegistered else {
-            enqueuePlain(.pairAbort(.busy)); link = .idle
-            onStatus?("このiPhoneは別のPCと登録済みです。設定で登録を削除してから再ペアリングしてください"); return
+            enqueuePlain(.pairAbort(.busy)); link = .idle; pairing.dismissPIN()
+            onStatus?("このiPhoneは既にPCと登録済みです。登録し直す場合は設定で登録を削除してください"); return
         }
         let expiresAt = Date().addingTimeInterval(Pairing.pinLifetime)
         link = .awaitingPIN(pcMessage: cpace, expiresAt: expiresAt)
@@ -323,6 +373,7 @@ import Foundation
     private func cancelPIN() {
         defer { pairing.dismissPIN() }
         guard case .awaitingPIN = link else { return }
+        pairStartRefusedUntil = Date().addingTimeInterval(Self.cancelCooldown)
         enqueuePlain(.pairAbort(.cancelled)); link = .idle
         onStatus?("ペアリングを取り消しました")
         drain()
@@ -344,9 +395,10 @@ import Foundation
         do {
             try handshake.read(noise)
             guard handshake.isFinished else { enqueuePlain(.pairNoise(try handshake.write())); return }
+            let proof = try handshake.recoveryProof(transaction: transaction)
             let (peer, session) = try handshake.finish()
-            try pairing.save(.provisional(peer: peer, transaction: transaction, expiresAt: expiresAt))
-            link = .awaitingCommit(session, peer: peer, transaction: transaction)
+            try pairing.save(.provisional(peer: peer, transaction: transaction, proof: proof, expiresAt: expiresAt))
+            link = .awaitingCommit(session, peer: peer, transaction: transaction, proof: proof)
         } catch {
             enqueuePlain(.pairAbort(.failed)); link = .idle
             onStatus?(Self.abortMessage(.failed))
@@ -373,7 +425,8 @@ import Foundation
             enqueuePlain(.sessionAccept(noise: reply))
             link = .session(session)
         } catch {
-            close("登録が無効です。登録を削除して再ペアリングしてください"); throw Rejection.unauthorized
+            // Anyone can make KK fail, so never suggest removing the registration here.
+            close("接続相手のPCを確認できませんでした。登録したPCから接続し直してください"); throw Rejection.unauthorized
         }
     }
 
@@ -394,24 +447,24 @@ import Foundation
 
     private func receiveSecurePairing(_ message: PairingInbound?, _ session: SecureSession) {
         switch (message, link) {
-        case let (.pairCommit(transaction)?, .awaitingCommit(_, peer, expected)) where transaction == expected:
-            do { try pairing.save(.registered(peer: peer, transaction: transaction)) } catch {
+        case let (.pairCommit(transaction)?, .awaitingCommit(_, peer, expected, proof)) where transaction == expected:
+            do { try pairing.save(.registered(peer: peer, transaction: transaction, proof: proof)) } catch {
                 enqueueSecure(PairingOutbound.pairAbort(.failed).json(), session)
                 close("登録を保存できませんでした。iPhoneのロックを解除してから再ペアリングしてください"); return
             }
             enqueueSecure(PairingOutbound.pairCommitted(transaction: transaction).json(), session)
             close("PCを登録しました。PCが接続し直すまでお待ちください")
         case let (.pairRecover(transaction)?, .session):
-            guard case let .registered(_, mine) = pairing.registration, mine == transaction else {
+            guard case let .registered(_, mine, proof) = pairing.registration, mine == transaction else {
                 enqueueSecure(PairingOutbound.pairAbort(.failed).json(), session)
                 close("PCで登録を確認できません。iPhoneの登録を削除して再ペアリングしてください"); return
             }
-            enqueueSecure(PairingOutbound.pairRecovered(transaction: transaction).json(), session)
+            enqueueSecure(PairingOutbound.pairRecovered(transaction: transaction, proof: proof).json(), session)
         case (.unpair?, .session):
             try? pairing.save(.none)
             close("PCで登録が解除されました。使用するにはもう一度ペアリングしてください")
-        case let (.pairAbort(reason)?, .awaitingCommit(_, _, transaction)):
-            if case let .provisional(_, stored, _) = pairing.registration, stored == transaction {
+        case let (.pairAbort(reason)?, .awaitingCommit(_, _, transaction, _)):
+            if case let .provisional(_, stored, _, _) = pairing.registration, stored == transaction {
                 try? pairing.save(.none)
             }
             close(Self.abortMessage(reason))
@@ -432,7 +485,7 @@ import Foundation
             guard object["version"] as? Int == VersionInfo.protocolVersion else {
                 close("通信バージョンが対応していません"); throw Rejection.unsupported
             }
-            ready = true; hasConnected = true
+            ready = true; hasConnected = true; scheduleRelease()
             let capabilities = object["capabilities"] as? [String] ?? []
             receiverCapabilities = Set(capabilities)
             onPeerVersion?(PeerVersionInfo(

@@ -1,13 +1,22 @@
 //! CPace + Noise pairing, Noise KK sessions and encrypted record framing (docs/protocol-v2.md draft).
 //! Draft construction; not independently reviewed. No BLE or storage side effects.
-use crate::pairing::{Pin, PublicKey, TransactionId, PUBLIC_KEY_BYTES, TRANSACTION_ID_BYTES};
+use crate::pairing::{
+    Pin, PublicKey, RecoveryProof, TransactionId, PUBLIC_KEY_BYTES, RECOVERY_PROOF_BYTES,
+    TRANSACTION_ID_BYTES,
+};
 use crate::MAX_MESSAGE_BYTES;
 use pake_cpace::{CPace, ChannelIdentifier, SessionAD, UnverifiedNegotiation};
 use zeroize::{Zeroize, Zeroizing};
 
 pub const PAIRING_VERSION: u8 = 1;
-const REGISTER_PATTERN: &str = "Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s";
+/// psk0: the PSK is mixed before the first message, so each side proves PIN knowledge in the
+/// first message it sends and static keys are never revealed to a party without the PSK.
+const REGISTER_PATTERN: &str = "Noise_XXpsk0_25519_ChaChaPoly_BLAKE2s";
 const SESSION_PATTERN: &str = "Noise_KK_25519_ChaChaPoly_BLAKE2s";
+/// Prologues bind the protocol version and handshake purpose into every transcript.
+const REGISTER_PROLOGUE: &[u8] = b"pocketkeys pairing_version=1 register";
+const SESSION_PROLOGUE: &[u8] = b"pocketkeys pairing_version=1 session";
+const RECOVERY_LABEL: &[u8] = b"pocketkeys recover v1";
 const CPACE_CONTEXT: &[&[u8]] = &[b"pocketkeys-pairing-v1"];
 const PSK_LABEL: &[u8] = b"pocketkeys noise psk v1";
 pub const CPACE_TAG_BYTES: usize = 64;
@@ -49,7 +58,7 @@ pub struct Psk(Zeroizing<[u8; 32]>);
 
 impl Psk {
     fn from_confirmed(mut key: [u8; 64]) -> Self {
-        let mac = hmac_sha512::HMAC::mac(PSK_LABEL, key);
+        let mac = Zeroizing::new(hmac_sha512::HMAC::mac(PSK_LABEL, &key));
         key.zeroize();
         let mut psk = Zeroizing::new([0u8; 32]);
         psk.copy_from_slice(&mac[..32]);
@@ -171,11 +180,13 @@ impl StaticKeys {
             .resolve_dh(&snow::params::DHChoice::Curve25519)
             .ok_or(SecureError::InvalidKey)?;
         kp.set(&private);
-        let public = kp
-            .pubkey()
-            .try_into()
-            .map_err(|_| SecureError::InvalidKey)?;
-        Ok(Self { private, public })
+        let public = kp.pubkey().try_into().map_err(|_| SecureError::InvalidKey);
+        // Snow's key pair does not zeroize; overwrite the private copy before it is dropped.
+        kp.set(&[0u8; PUBLIC_KEY_BYTES]);
+        Ok(Self {
+            private,
+            public: public?,
+        })
     }
 
     pub fn private_bytes(&self) -> &[u8] {
@@ -183,75 +194,96 @@ impl StaticKeys {
     }
 }
 
-/// Noise handshake for registration (XXpsk3) or connection (KK). The PC is always the initiator.
-pub struct Handshake(snow::HandshakeState);
+/// Noise handshake for registration (XXpsk0) or connection (KK). The PC is always the initiator.
+/// Any failure closes it: every later call returns `Closed`.
+pub struct Handshake(Option<snow::HandshakeState>);
 
 impl Handshake {
     pub fn pc_register(keys: &StaticKeys, psk: &Psk) -> Result<Self, SecureError> {
-        Ok(Self(
+        Ok(Self(Some(
             snow::Builder::new(REGISTER_PATTERN.parse()?)
+                .prologue(REGISTER_PROLOGUE)?
                 .local_private_key(&keys.private)?
-                .psk(3, &psk.0)?
+                .psk(0, &psk.0)?
                 .build_initiator()?,
-        ))
+        )))
     }
 
     pub fn phone_register(keys: &StaticKeys, psk: &Psk) -> Result<Self, SecureError> {
-        Ok(Self(
+        Ok(Self(Some(
             snow::Builder::new(REGISTER_PATTERN.parse()?)
+                .prologue(REGISTER_PROLOGUE)?
                 .local_private_key(&keys.private)?
-                .psk(3, &psk.0)?
+                .psk(0, &psk.0)?
                 .build_responder()?,
-        ))
+        )))
     }
 
     pub fn pc_connect(keys: &StaticKeys, peer: &PublicKey) -> Result<Self, SecureError> {
-        Ok(Self(
+        Ok(Self(Some(
             snow::Builder::new(SESSION_PATTERN.parse()?)
+                .prologue(SESSION_PROLOGUE)?
                 .local_private_key(&keys.private)?
                 .remote_public_key(peer)?
                 .build_initiator()?,
-        ))
+        )))
     }
 
     pub fn phone_accept(keys: &StaticKeys, peer: &PublicKey) -> Result<Self, SecureError> {
-        Ok(Self(
+        Ok(Self(Some(
             snow::Builder::new(SESSION_PATTERN.parse()?)
+                .prologue(SESSION_PROLOGUE)?
                 .local_private_key(&keys.private)?
                 .remote_public_key(peer)?
                 .build_responder()?,
-        ))
+        )))
+    }
+
+    fn state(&mut self) -> Result<&mut snow::HandshakeState, SecureError> {
+        self.0.as_mut().ok_or(SecureError::Closed)
     }
 
     pub fn write(&mut self) -> Result<Vec<u8>, SecureError> {
         let mut out = vec![0u8; NOISE_MAX_MESSAGE];
-        let len = self.0.write_message(&[], &mut out)?;
-        out.truncate(len);
-        Ok(out)
+        match self.state()?.write_message(&[], &mut out) {
+            Ok(len) => {
+                out.truncate(len);
+                Ok(out)
+            }
+            Err(_) => {
+                self.0 = None;
+                Err(SecureError::Noise)
+            }
+        }
     }
 
     /// Handshake payloads are always empty; any payload is rejected.
     pub fn read(&mut self, message: &[u8]) -> Result<(), SecureError> {
-        let mut out = vec![0u8; NOISE_MAX_MESSAGE];
-        match self.0.read_message(message, &mut out)? {
-            0 => Ok(()),
-            _ => Err(SecureError::Noise),
+        let mut out = Zeroizing::new(vec![0u8; NOISE_MAX_MESSAGE]);
+        match self.state()?.read_message(message, &mut out) {
+            Ok(0) => Ok(()),
+            _ => {
+                self.0 = None;
+                Err(SecureError::Noise)
+            }
         }
     }
 
     pub fn is_finished(&self) -> bool {
-        self.0.is_handshake_finished()
+        self.0
+            .as_ref()
+            .is_some_and(snow::HandshakeState::is_handshake_finished)
     }
 
     /// Returns the authenticated peer static key and the transport session.
-    pub fn finish(self) -> Result<(PublicKey, Session), SecureError> {
-        let peer: PublicKey = self
-            .0
+    pub fn finish(mut self) -> Result<(PublicKey, Session), SecureError> {
+        let state = self.0.take().ok_or(SecureError::Closed)?;
+        let peer: PublicKey = state
             .get_remote_static()
             .ok_or(SecureError::Noise)?
             .try_into()
             .map_err(|_| SecureError::InvalidKey)?;
-        let transport = self.0.into_transport_mode()?;
+        let transport = state.into_transport_mode()?;
         Ok((
             peer,
             Session {
@@ -341,6 +373,11 @@ impl Session {
         if index + 1 < total && body.len() != MAX_RECORD_PAYLOAD {
             return Err(SecureError::Record);
         }
+        if first {
+            // Reserve the whole message once so growth never leaves plaintext in freed buffers.
+            let expected = (total as usize * MAX_RECORD_PAYLOAD).min(MAX_MESSAGE_BYTES);
+            self.partial.reserve_exact(expected);
+        }
         self.partial.extend_from_slice(body);
         if self.partial.len() > MAX_MESSAGE_BYTES {
             return Err(SecureError::Record);
@@ -367,6 +404,12 @@ impl Session {
         self.partial.zeroize();
         self.partial.clear();
         self.expected_segments = 0;
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 

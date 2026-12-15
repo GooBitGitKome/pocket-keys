@@ -99,7 +99,7 @@ final class PhonePairing {
         catch { pk_phone_pake_free(state); self.handle = nil; throw error }
     }
 
-    /// Verifies `pair_confirm`; returns the XXpsk3 registration handshake. Usable once.
+    /// Verifies `pair_confirm`; returns the XXpsk0 registration handshake. Usable once.
     func confirm(pcTag: Data, keys: StaticKeyPair) throws -> NoiseHandshake {
         guard let state = handle else { throw SecureCoreError(code: PK_ERR_ARGUMENT) }
         handle = nil
@@ -111,7 +111,7 @@ final class PhonePairing {
     deinit { pk_phone_pake_free(handle) }
 }
 
-/// Noise handshake as responder: XXpsk3 registration or KK session.
+/// Noise handshake as responder: XXpsk0 registration or KK session. Any failure closes it.
 final class NoiseHandshake {
     private var handle: OpaquePointer?
 
@@ -137,6 +137,15 @@ final class NoiseHandshake {
     }
 
     var isFinished: Bool { handle.map { pk_handshake_is_finished($0) } ?? false }
+
+    /// Registration only: the 32-byte recovery proof for `transaction`, which the PC computes too.
+    /// Available once the handshake is finished and before `finish()`.
+    func recoveryProof(transaction: Data) throws -> Data {
+        guard let handle else { throw SecureCoreError(code: PK_ERR_ARGUMENT) }
+        return try withBytes(transaction) { pointer, count in
+            try fixed(Pairing.recoveryProofBytes) { pk_handshake_recovery_proof(handle, pointer, count, $0) }
+        }
+    }
 
     /// Returns the authenticated PC static key and the transport session. Usable once.
     func finish() throws -> (peer: Data, session: SecureSession) {

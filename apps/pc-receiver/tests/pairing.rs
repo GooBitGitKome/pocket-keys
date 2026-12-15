@@ -4,7 +4,7 @@ use pocket_keys_receiver_core::{
         PIN_LIFETIME,
     },
     secure::{
-        chunk_record, ChunkAssembler, Handshake, PcPake, PhonePake, SecureError, Session,
+        chunk_record, ChunkAssembler, Handshake, PcPake, PhonePake, Psk, SecureError, Session,
         StaticKeys, MAX_RECORDS_PER_MESSAGE,
     },
     MAX_MESSAGE_BYTES,
@@ -15,25 +15,35 @@ fn pin(text: &str) -> Pin {
     Pin::parse(text).unwrap()
 }
 
-/// Runs CPace with the PC and iPhone PINs, then XXpsk3 registration.
-fn register(
-    pc_pin: &str,
-    phone_pin: &str,
-) -> Result<(StaticKeys, StaticKeys, Session, Session), SecureError> {
-    let pc_keys = StaticKeys::generate()?;
-    let phone_keys = StaticKeys::generate()?;
+/// Runs CPace with the given PINs and returns both confirmed PSKs.
+fn cpace(pc_pin: &str, phone_pin: &str) -> Result<([u8; 16], Psk, Psk), SecureError> {
     let pc = PcPake::start(&pin(pc_pin))?;
     let transaction = pc.transaction;
     let (phone, phone_msg, phone_tag) = PhonePake::respond(&pin(phone_pin), pc.message.clone())?;
     assert_eq!(phone.transaction, transaction);
     let (pc_tag, pc_psk) = pc.finish(phone_msg, &phone_tag)?;
     let phone_psk = phone.confirm(&pc_tag)?;
+    Ok((transaction, pc_psk, phone_psk))
+}
+
+/// Runs CPace with the PC and iPhone PINs, then XXpsk0 registration.
+fn register(
+    pc_pin: &str,
+    phone_pin: &str,
+) -> Result<(StaticKeys, StaticKeys, Session, Session), SecureError> {
+    let pc_keys = StaticKeys::generate()?;
+    let phone_keys = StaticKeys::generate()?;
+    let (transaction, pc_psk, phone_psk) = cpace(pc_pin, phone_pin)?;
     let mut i = Handshake::pc_register(&pc_keys, &pc_psk)?;
     let mut r = Handshake::phone_register(&phone_keys, &phone_psk)?;
     r.read(&i.write()?)?;
     i.read(&r.write()?)?;
     r.read(&i.write()?)?;
     assert!(i.is_finished() && r.is_finished());
+    assert_eq!(
+        i.recovery_proof(&transaction)?,
+        r.recovery_proof(&transaction)?
+    );
     let (pc_sees, pc_session) = i.finish()?;
     let (phone_sees, phone_session) = r.finish()?;
     assert_eq!(pc_sees, phone_keys.public);
@@ -201,6 +211,7 @@ fn registration_commits_only_matching_unexpired_transaction() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
     let peer = [7u8; 32];
     let tx = [1u8; 16];
+    let proof = [9u8; 32];
     let mut reg = Registration::None;
     reg.begin(peer, tx, Duration::from_secs(60), now).unwrap();
     assert_eq!(reg.connectable_peer(now), Some(&peer));
@@ -212,7 +223,7 @@ fn registration_commits_only_matching_unexpired_transaction() {
     reg.commit(&tx, now).unwrap();
     assert!(reg.is_registered());
     assert_eq!(
-        reg.begin([8u8; 32], tx, Duration::from_secs(60), now),
+        reg.begin([8u8; 32], tx, proof, Duration::from_secs(60), now),
         Err(RegistrationError::AlreadyRegistered)
     );
     reg.remove();

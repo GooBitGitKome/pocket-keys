@@ -6,6 +6,7 @@ pub const PIN_LIFETIME: Duration = Duration::from_secs(5 * 60);
 pub const MAX_PIN_ATTEMPTS: u8 = 5;
 pub const TRANSACTION_ID_BYTES: usize = 16;
 pub const PUBLIC_KEY_BYTES: usize = 32;
+pub const RECOVERY_PROOF_BYTES: usize = 32;
 
 /// One-time 6-digit decimal PIN. Not `Debug`/`Clone` so it cannot leak into logs by accident.
 pub struct Pin([u8; PIN_DIGITS]);
@@ -99,6 +100,14 @@ impl PinWindow {
 
 pub type PublicKey = [u8; PUBLIC_KEY_BYTES];
 pub type TransactionId = [u8; TRANSACTION_ID_BYTES];
+/// Value only the two parties of one registration handshake can compute (`Handshake::recovery_proof`).
+pub type RecoveryProof = [u8; RECOVERY_PROOF_BYTES];
+
+/// Constant-time comparison for recovery proofs.
+pub fn proofs_match(a: &RecoveryProof, b: &RecoveryProof) -> bool {
+    let diff = a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y));
+    std::hint::black_box(diff) == 0
+}
 
 /// Persisted single-peer registration. Provisional expiry uses wall-clock time so it survives restarts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +116,7 @@ pub enum Registration {
     Provisional {
         peer: PublicKey,
         transaction: TransactionId,
+        proof: RecoveryProof,
         expires_at: SystemTime,
     },
     Registered {
@@ -119,15 +129,18 @@ pub enum RegistrationError {
     AlreadyRegistered,
     NotProvisional,
     TransactionMismatch,
+    ProofMismatch,
     Expired,
 }
 
 impl Registration {
-    /// Records the peer authenticated by XXpsk3. Only one peer: an existing registration must be removed first.
+    /// Records the peer of a completed XXpsk0 handshake, which proved PSK (and so PIN) knowledge.
+    /// Only one peer: an existing registration must be removed first.
     pub fn begin(
         &mut self,
         peer: PublicKey,
         transaction: TransactionId,
+        proof: RecoveryProof,
         pin_remaining: Duration,
         now: SystemTime,
     ) -> Result<(), RegistrationError> {
@@ -137,20 +150,41 @@ impl Registration {
         *self = Registration::Provisional {
             peer,
             transaction,
+            proof,
             expires_at: now + pin_remaining,
         };
         Ok(())
     }
 
-    /// Promotes the provisional peer after `pair_committed` or a KK-authenticated `pair_recover`.
+    /// Promotes the provisional peer after an encrypted `pair_committed` in the registration session.
     pub fn commit(
         &mut self,
         transaction: &TransactionId,
         now: SystemTime,
     ) -> Result<(), RegistrationError> {
+        self.promote(transaction, None, now)
+    }
+
+    /// Promotes the provisional peer after a KK-authenticated `pair_recovered` carrying the proof.
+    pub fn recover(
+        &mut self,
+        transaction: &TransactionId,
+        proof: &RecoveryProof,
+        now: SystemTime,
+    ) -> Result<(), RegistrationError> {
+        self.promote(transaction, Some(proof), now)
+    }
+
+    fn promote(
+        &mut self,
+        transaction: &TransactionId,
+        proof: Option<&RecoveryProof>,
+        now: SystemTime,
+    ) -> Result<(), RegistrationError> {
         let Registration::Provisional {
             peer,
             transaction: expected,
+            proof: stored,
             expires_at,
         } = *self
         else {
@@ -162,6 +196,9 @@ impl Registration {
         }
         if transaction != &expected {
             return Err(RegistrationError::TransactionMismatch);
+        }
+        if proof.is_some_and(|proof| !proofs_match(proof, &stored)) {
+            return Err(RegistrationError::ProofMismatch);
         }
         *self = Registration::Registered { peer };
         Ok(())
