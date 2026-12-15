@@ -110,6 +110,119 @@ fn decode(blob: &[u8]) -> Option<Credentials> {
     })
 }
 
+#[cfg(not(windows))]
+mod store {
+    use zeroize::Zeroizing;
+
+    use super::{ACCOUNT, SERVICE};
+
+    fn entry() -> Result<keyring::Entry, &'static str> {
+        keyring::Entry::new(SERVICE, ACCOUNT).map_err(|_| "鍵の保存場所を利用できません")
+    }
+
+    pub fn read() -> Result<Option<Zeroizing<Vec<u8>>>, &'static str> {
+        match entry()?.get_secret() {
+            Ok(blob) => Ok(Some(Zeroizing::new(blob))),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err("保存された鍵を読み込めません"),
+        }
+    }
+
+    pub fn write(blob: &[u8]) -> Result<(), &'static str> {
+        entry()?.set_secret(blob).map_err(|_| "鍵を保存できません")
+    }
+}
+
+#[cfg(windows)]
+mod store {
+    use windows_sys::Win32::{
+        Foundation::{ERROR_NOT_FOUND, GetLastError},
+        Security::Credentials::{
+            CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree,
+            CredReadW, CredWriteW,
+        },
+    };
+    use zeroize::{Zeroize, Zeroizing};
+
+    use super::{ACCOUNT, SERVICE};
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// `account.service`, the target name keyring used, so credentials of earlier versions are found.
+    fn target() -> Vec<u16> {
+        wide(&format!("{ACCOUNT}.{SERVICE}"))
+    }
+
+    pub fn read() -> Result<Option<Zeroizing<Vec<u8>>>, &'static str> {
+        let target = target();
+        let mut credential: *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: `target` is NUL-terminated; on success `credential` is released with CredFree below.
+        if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) } == 0 {
+            return match unsafe { GetLastError() } {
+                ERROR_NOT_FOUND => Ok(None),
+                _ => Err("保存された鍵を読み込めません"),
+            };
+        }
+        // SAFETY: CredReadW succeeded, so `credential` points to a CREDENTIALW whose blob holds
+        // `CredentialBlobSize` bytes until CredFree.
+        let (blob, roaming) = unsafe {
+            let stored = &*credential;
+            let len = stored.CredentialBlobSize as usize;
+            let blob = if len == 0 || stored.CredentialBlob.is_null() {
+                Zeroizing::new(Vec::new())
+            } else {
+                let bytes = std::slice::from_raw_parts_mut(stored.CredentialBlob, len);
+                let copy = Zeroizing::new(bytes.to_vec());
+                bytes.zeroize();
+                copy
+            };
+            let roaming = stored.Persist != CRED_PERSIST_LOCAL_MACHINE;
+            CredFree(credential.cast_const().cast());
+            (blob, roaming)
+        };
+        if roaming {
+            // Earlier versions wrote through keyring with CRED_PERSIST_ENTERPRISE, which roams with
+            // the user profile. Replace it with a credential kept on this computer.
+            delete()?;
+            write(&blob)?;
+        }
+        Ok(Some(blob))
+    }
+
+    pub fn write(blob: &[u8]) -> Result<(), &'static str> {
+        let mut target = target();
+        let mut user = wide(ACCOUNT);
+        let credential = CREDENTIALW {
+            Type: CRED_TYPE_GENERIC,
+            TargetName: target.as_mut_ptr(),
+            CredentialBlobSize: u32::try_from(blob.len()).map_err(|_| "鍵を保存できません")?,
+            // CredWriteW only reads the blob.
+            CredentialBlob: blob.as_ptr().cast_mut(),
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            UserName: user.as_mut_ptr(),
+            ..Default::default()
+        };
+        // SAFETY: every pointer refers to a buffer that outlives the call.
+        if unsafe { CredWriteW(&credential, 0) } == 0 {
+            return Err("鍵を保存できません");
+        }
+        Ok(())
+    }
+
+    fn delete() -> Result<(), &'static str> {
+        let target = target();
+        // SAFETY: `target` is NUL-terminated.
+        if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0
+            && unsafe { GetLastError() } != ERROR_NOT_FOUND
+        {
+            return Err("鍵を保存できません");
+        }
+        Ok(())
+    }
+}
+
 /// Current wall-clock time for provisional expiry.
 pub fn now() -> SystemTime {
     SystemTime::now()

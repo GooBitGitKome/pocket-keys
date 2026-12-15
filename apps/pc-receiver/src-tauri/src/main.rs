@@ -296,6 +296,39 @@ fn change_registration(
     result
 }
 
+/// Drops the provisional registration of `transaction` if it is still the current one.
+fn discard_provisional(shared: &Shared, transaction: &TransactionId) {
+    // If saving fails the provisional registration stays until it expires.
+    let _ = change_registration(shared, |registration| {
+        if matches!(registration, Registration::Provisional { transaction: current, .. } if current == transaction)
+        {
+            registration.remove();
+        }
+        Ok(())
+    });
+}
+
+/// Whether a session with `peer` must end: its registration was removed, replaced or has expired.
+fn peer_revoked(shared: &Shared, peer: &PublicKey) -> bool {
+    shared
+        .credentials
+        .lock()
+        .expect("credentials lock")
+        .as_ref()
+        .and_then(|credentials| {
+            credentials
+                .registration
+                .connectable_peer(credentials::now())
+        })
+        != Some(peer)
+}
+
+fn connection_stopped(shared: &Shared) -> bool {
+    shared.quitting.load(Ordering::SeqCst)
+        || shared.suspended.load(Ordering::SeqCst)
+        || !shared.status.lock().expect("status lock").auto_reconnect
+}
+
 fn own_keys(shared: &Shared) -> Result<StaticKeys, &'static str> {
     let guard = shared.credentials.lock().expect("credentials lock");
     let credentials = guard.as_ref().ok_or(CREDENTIALS_UNAVAILABLE)?;
@@ -822,11 +855,19 @@ async fn connection(
     let attempt_started = Instant::now();
     update(app, shared, "reconnecting", "iPhoneを探しています");
     #[cfg(target_os = "macos")]
-    let device =
-        match scan_candidate(app, shared, adapter, service, scan_seconds, attempt_started).await? {
-            Some(device) => device,
-            None => return Ok(false),
-        };
+    let mut advertisers = match scan_candidates(
+        app,
+        shared,
+        adapter,
+        service,
+        scan_seconds,
+        attempt_started,
+    )
+    .await?
+    {
+        Some(advertisers) => advertisers,
+        None => return Ok(false),
+    };
     #[cfg(not(target_os = "macos"))]
     let mut advertisers = {
         adapter
@@ -886,7 +927,52 @@ async fn connection(
         }
         update(app, shared, "reconnecting", "接続を準備しています");
         #[cfg(target_os = "macos")]
-        {
+        record_connection_timing(app, shared, "connect_start", attempt_started.elapsed());
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(connect_seconds);
+        let connect_result = match tokio::time::timeout_at(deadline, device.connect()).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err("BLE接続に失敗しました"),
+            Err(_) => Err("BLE接続がタイムアウトしました"),
+        };
+        if let Err(reason) = connect_result {
+            #[cfg(target_os = "macos")]
+            {
+                record_connection_timing(
+                    app,
+                    shared,
+                    if reason == "BLE接続がタイムアウトしました" {
+                        "connect_timeout"
+                    } else {
+                        "connect_error"
+                    },
+                    attempt_started.elapsed(),
+                );
+                if reason == "BLE接続がタイムアウトしました" {
+                    let phase =
+                        match tokio::time::timeout(Duration::from_secs(1), device.is_connected())
+                            .await
+                        {
+                            Ok(Ok(true)) => "link_up_after_timeout",
+                            Ok(Ok(false)) => "link_down_after_timeout",
+                            _ => "link_state_unknown",
+                        };
+                    record_connection_timing(app, shared, phase, attempt_started.elapsed());
+                }
+            }
+            cleanup_link(&device).await?;
+            first_error.get_or_insert(reason);
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        record_connection_timing(app, shared, "connect_ready", attempt_started.elapsed());
+        let discovery_result =
+            match tokio::time::timeout_at(deadline, device.discover_services()).await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(_)) => Err("サービスを確認できません"),
+                Err(_) => Err("サービス確認がタイムアウトしました"),
+            };
+        if let Err(reason) = discovery_result {
+            #[cfg(target_os = "macos")]
             record_connection_timing(
                 app,
                 shared,
@@ -1087,7 +1173,71 @@ async fn active_session<S: futures::Stream<Item = btleplug::api::ValueNotificati
         {
             return SessionEnd::Authenticated(Err(reason));
         }
-        change_registration(shared, |registration| {
+    }
+    SessionEnd::Authenticated(
+        serve_session(
+            app,
+            shared,
+            processor,
+            link,
+            session,
+            &peer,
+            process_started,
+        )
+        .await,
+    )
+}
+
+/// Tells the iPhone that its registration was removed on this PC, when that ended the session.
+async fn send_unpair_if_requested<
+    S: futures::Stream<Item = btleplug::api::ValueNotification> + Unpin,
+>(
+    shared: &Shared,
+    link: &mut Link<'_, S>,
+    session: &mut Session,
+) -> bool {
+    if !shared.unpair_requested.swap(false, Ordering::SeqCst) {
+        return false;
+    }
+    let _ = link
+        .send_sealed(session, &secure_link::pairing_message("unpair", json!({})))
+        .await;
+    true
+}
+
+/// Completes a provisional registration whose `pair_committed` was lost. The iPhone answers
+/// `pair_recover` with the proof only the two parties of that XXpsk0 handshake can compute.
+async fn recover_registration<
+    S: futures::Stream<Item = btleplug::api::ValueNotification> + Unpin,
+>(
+    shared: &Shared,
+    link: &mut Link<'_, S>,
+    session: &mut Session,
+    transaction: &TransactionId,
+) -> Result<(), &'static str> {
+    let request = secure_link::pairing_message(
+        "pair_recover",
+        json!({"transaction": secure_link::encode_transaction(transaction)}),
+    );
+    link.send_sealed(session, &request).await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let reply = match link
+        .expect_sealed(session, "pair_recovered", deadline)
+        .await
+    {
+        Ok(reply) => reply,
+        Err(secure_link::PEER_ABORTED) => {
+            discard_provisional(shared, transaction);
+            return Err(RECOVERY_REJECTED);
+        }
+        // The link failed: the provisional registration stays for another attempt until it expires.
+        Err(reason) => return Err(reason),
+    };
+    let proof = secure_link::decode_proof(&reply)
+        .ok()
+        .filter(|_| secure_link::transaction_matches(&reply, transaction));
+    let recovered = match proof {
+        Some(proof) => change_registration(shared, |registration| {
             registration
                 .recover(transaction, &proof, credentials::now())
                 .map_err(|error| match error {
@@ -1542,6 +1692,25 @@ async fn pairing_step(
                         .lock()
                         .expect("status lock")
                         .last_connection_error = Some(reason);
+                    if let Some(transaction) = begun {
+                        let cancelled = shared
+                            .pairing
+                            .lock()
+                            .expect("pairing lock")
+                            .take()
+                            .is_none();
+                        if cancelled {
+                            // Cancelled after the PIN was proven: the registration must not complete later.
+                            discard_provisional(shared, &transaction);
+                            update(app, shared, "disconnected", reason);
+                        } else {
+                            // `pair_committed` was lost. End the request (a new PIN exchange would only
+                            // get `busy`) and confirm the registration over KK with `pair_recover`.
+                            shared.urgent_attempt.store(true, Ordering::SeqCst);
+                            update(app, shared, "reconnecting", RECOVERING_REGISTRATION);
+                        }
+                        return;
+                    }
                     if shared.pairing.lock().expect("pairing lock").is_none() {
                         update(app, shared, "disconnected", reason);
                         return;

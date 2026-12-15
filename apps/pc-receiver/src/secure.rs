@@ -275,6 +275,25 @@ impl Handshake {
             .is_some_and(snow::HandshakeState::is_handshake_finished)
     }
 
+    /// Recovery proof bound to this registration transcript. The handshake hash depends on the PSK,
+    /// so only the two parties that completed XXpsk0 can compute it. Call before `finish`.
+    pub fn recovery_proof(
+        &self,
+        transaction: &TransactionId,
+    ) -> Result<RecoveryProof, SecureError> {
+        let state = self.0.as_ref().ok_or(SecureError::Closed)?;
+        if !state.is_handshake_finished() {
+            return Err(SecureError::Noise);
+        }
+        let mut input = Vec::with_capacity(RECOVERY_LABEL.len() + TRANSACTION_ID_BYTES);
+        input.extend_from_slice(RECOVERY_LABEL);
+        input.extend_from_slice(transaction);
+        let mac = Zeroizing::new(hmac_sha512::HMAC::mac(&input, state.get_handshake_hash()));
+        let mut proof = [0u8; RECOVERY_PROOF_BYTES];
+        proof.copy_from_slice(&mac[..RECOVERY_PROOF_BYTES]);
+        Ok(proof)
+    }
+
     /// Returns the authenticated peer static key and the transport session.
     pub fn finish(mut self) -> Result<(PublicKey, Session), SecureError> {
         let state = self.0.take().ok_or(SecureError::Closed)?;

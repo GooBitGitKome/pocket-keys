@@ -127,6 +127,68 @@ fn forged_pc_tag_is_rejected_by_phone() {
 }
 
 #[test]
+fn relay_without_psk_cannot_register_a_key_on_either_side() {
+    // A relay forwards CPace untouched, so PC and iPhone share a PSK the relay never learns.
+    let (transaction, pc_psk, _) = cpace("314159", "314159").unwrap();
+    let (_, attacker_psk, _) = cpace("000000", "000000").unwrap();
+    let pc_keys = StaticKeys::generate().unwrap();
+    let attacker_keys = StaticKeys::generate().unwrap();
+
+    // Attacker as iPhone: the PC's first message already needs the PSK, and the PC never
+    // accepts a second message (with the attacker's static key) built without it.
+    let mut pc = Handshake::pc_register(&pc_keys, &pc_psk).unwrap();
+    let mut attacker = Handshake::phone_register(&attacker_keys, &attacker_psk).unwrap();
+    let first = pc.write().unwrap();
+    assert!(attacker.read(&first).is_err());
+    let mut forger_pc =
+        Handshake::pc_register(&StaticKeys::generate().unwrap(), &attacker_psk).unwrap();
+    let mut forger = Handshake::phone_register(&attacker_keys, &attacker_psk).unwrap();
+    forger.read(&forger_pc.write().unwrap()).unwrap();
+    assert!(pc.read(&forger.write().unwrap()).is_err());
+    assert!(!pc.is_finished());
+    assert_eq!(
+        pc.recovery_proof(&transaction).err(),
+        Some(SecureError::Closed)
+    );
+    assert_eq!(pc.finish().err(), Some(SecureError::Closed));
+}
+
+#[test]
+fn handshake_failure_closes_it() {
+    let (_, pc_psk, phone_psk) = cpace("271828", "271828").unwrap();
+    let mut pc = Handshake::pc_register(&StaticKeys::generate().unwrap(), &pc_psk).unwrap();
+    let mut phone =
+        Handshake::phone_register(&StaticKeys::generate().unwrap(), &phone_psk).unwrap();
+    let mut first = pc.write().unwrap();
+    let good = first.clone();
+    first[40] ^= 1;
+    assert!(phone.read(&first).is_err());
+    assert_eq!(phone.read(&good).err(), Some(SecureError::Closed));
+    assert_eq!(phone.write().err(), Some(SecureError::Closed));
+}
+
+#[test]
+fn recovery_proof_differs_per_registration() {
+    let run = |tx_pin: &str| {
+        let (transaction, pc_psk, phone_psk) = cpace(tx_pin, tx_pin).unwrap();
+        let mut i = Handshake::pc_register(&StaticKeys::generate().unwrap(), &pc_psk).unwrap();
+        let mut r =
+            Handshake::phone_register(&StaticKeys::generate().unwrap(), &phone_psk).unwrap();
+        r.read(&i.write().unwrap()).unwrap();
+        i.read(&r.write().unwrap()).unwrap();
+        r.read(&i.write().unwrap()).unwrap();
+        (
+            i.recovery_proof(&transaction).unwrap(),
+            i.recovery_proof(&[0u8; 16]).unwrap(),
+        )
+    };
+    let (a, a_other_tx) = run("123123");
+    let (b, _) = run("123123");
+    assert_ne!(a, b);
+    assert_ne!(a, a_other_tx);
+}
+
+#[test]
 fn kk_connects_only_with_registered_keys() {
     let (pc, phone, _, _) = register("246810", "246810").unwrap();
     let (mut a, mut b) = connect(&pc, &phone, &pc.public).unwrap();
@@ -213,7 +275,8 @@ fn registration_commits_only_matching_unexpired_transaction() {
     let tx = [1u8; 16];
     let proof = [9u8; 32];
     let mut reg = Registration::None;
-    reg.begin(peer, tx, Duration::from_secs(60), now).unwrap();
+    reg.begin(peer, tx, proof, Duration::from_secs(60), now)
+        .unwrap();
     assert_eq!(reg.connectable_peer(now), Some(&peer));
     assert!(!reg.is_registered());
     assert_eq!(
@@ -229,7 +292,19 @@ fn registration_commits_only_matching_unexpired_transaction() {
     reg.remove();
     assert_eq!(reg, Registration::None);
 
-    reg.begin(peer, tx, Duration::from_secs(60), now).unwrap();
+    reg.begin(peer, tx, proof, Duration::from_secs(60), now)
+        .unwrap();
+    assert_eq!(
+        reg.recover(&tx, &[8u8; 32], now),
+        Err(RegistrationError::ProofMismatch)
+    );
+    assert!(!reg.is_registered());
+    reg.recover(&tx, &proof, now).unwrap();
+    assert!(reg.is_registered());
+    reg.remove();
+
+    reg.begin(peer, tx, proof, Duration::from_secs(60), now)
+        .unwrap();
     let later = now + Duration::from_secs(60);
     assert_eq!(reg.connectable_peer(later), None);
     assert_eq!(reg.commit(&tx, later), Err(RegistrationError::Expired));
