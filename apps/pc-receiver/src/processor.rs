@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{
     framing::ChunkAssembler,
-    message::{ack, decode, sender_info, Message},
+    message::{ack, decode, sender_info, uuid_token, Message},
 };
 
 pub trait InputSink {
@@ -74,14 +74,30 @@ impl<I: InputSink> Processor<I> {
             Ok(Some(v)) => v,
             _ => return None,
         };
-        if let Some(control) = sender_info(&bytes, token) {
+        self.handle(token, &bytes, now_ms)
+    }
+
+    /// One complete JSON message from the encrypted transport. Leaves movement pending like
+    /// `receive_queued`; the token is derived from the message's own UUID.
+    pub fn receive_message(&mut self, bytes: &[u8], now_ms: u64) -> Option<Value> {
+        let id = serde_json::from_slice::<Value>(bytes)
+            .ok()?
+            .get("id")?
+            .as_str()?
+            .to_owned();
+        let (token, _) = uuid_token(&id)?;
+        self.handle(token, bytes, now_ms)
+    }
+
+    fn handle(&mut self, token: [u8; 8], bytes: &[u8], now_ms: u64) -> Option<Value> {
+        if let Some(control) = sender_info(bytes, token) {
             if let Ok(capabilities) = control {
                 self.trackpad_enabled = capabilities.iter().any(|c| c == "trackpad");
                 self.trackpad_unacked = capabilities.iter().any(|c| c == "trackpad_unacked_v1");
             }
             return None;
         }
-        let message = match decode(&bytes, token) {
+        let message = match decode(bytes, token) {
             Ok(m) => m,
             Err(e) => return e.id.as_deref().map(|id| ack(id, Some(e.code))),
         };
@@ -89,7 +105,9 @@ impl<I: InputSink> Processor<I> {
     }
 
     fn process(&mut self, message: Message, now_ms: u64) -> Option<Value> {
-        if self.trackpad_enabled && self.trackpad_unacked && message.kind == "pointer"
+        if self.trackpad_enabled
+            && self.trackpad_unacked
+            && message.kind == "pointer"
             && matches!(message.payload["action"].as_str(), Some("move" | "scroll"))
         {
             self.queue_pointer(message);

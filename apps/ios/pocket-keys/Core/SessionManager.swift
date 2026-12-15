@@ -7,8 +7,6 @@ import Combine
     @Published private(set) var lastError: String?
     @Published private(set) var connectionDetail: String?
     @Published private(set) var receiverVersion: PeerVersionInfo?
-    @Published private(set) var trustedPeerID: UUID?
-    var connectedPeerID: UUID? { transport.connectedPeerID }
     var onStudyState: ((StudyStateMessage) -> Void)?
     var studyInputContext: StudyInputContext?
     var onClipboardText: ((ClipboardTextMessage) -> Void)?
@@ -26,8 +24,6 @@ import Combine
     private let transport: Transport
     private let scheduler: SessionScheduler
     private let logger: EventLogging
-    private let preferences: UserDefaults
-    private static let trustedPeerKey = "trustedCentralID"
     private var queue: [Pending] = []
     private var current: Pending?
     private var timer: Cancellation?
@@ -41,46 +37,18 @@ import Combine
     private let maxRetries: Int
 
     init(transport: Transport, scheduler: SessionScheduler? = nil,
-         logger: EventLogging? = nil, preferences: UserDefaults = .standard,
+         logger: EventLogging? = nil,
          ackTimeout: TimeInterval = 2, maxRetries: Int = 2) {
         self.transport = transport
         self.scheduler = scheduler ?? TaskScheduler()
         self.logger = logger ?? EventLogger.shared
-        self.preferences = preferences
         self.ackTimeout = ackTimeout; self.maxRetries = maxRetries
-        if let saved = preferences.string(forKey: Self.trustedPeerKey),
-           let id = UUID(uuidString: saved) {
-            self.trustedPeerID = id
-            transport.trustedPeerID = id
-        } else if let transportTrusted = transport.trustedPeerID {
-            self.trustedPeerID = transportTrusted
-        }
         transport.onConnectionChange = { [weak self] state in self?.connectionChanged(state) }
         transport.onAck = { [weak self] ack in self?.onAckReceived(ack) }
         transport.onStatus = { [weak self] detail in self?.connectionDetail = detail }
         transport.onPeerVersion = { [weak self] info in self?.receiverVersion = info }
         transport.onStudyState = { [weak self] message in self?.onStudyState?(message) }
         transport.onClipboardText = { [weak self] message in self?.onClipboardText?(message) }
-    }
-
-    @discardableResult func pinConnectedPeer() -> Bool {
-        guard connectionState == .connected, let peerID = transport.connectedPeerID else { return false }
-        trustedPeerID = peerID
-        transport.trustedPeerID = peerID
-        preferences.set(peerID.uuidString, forKey: Self.trustedPeerKey)
-        logger.record(OperationEvent("trusted_peer_pinned"))
-        return true
-    }
-
-    func revokeTrustedPeer() {
-        trustedPeerID = nil
-        transport.trustedPeerID = nil
-        preferences.removeObject(forKey: Self.trustedPeerKey)
-        logger.record(OperationEvent("trusted_peer_revoked"))
-    }
-
-    func isPeerAuthorized(_ peerID: UUID) -> Bool {
-        trustedPeerID == nil || trustedPeerID == peerID
     }
 
     func start() { guard !started else { return }; started = true; transport.start() }

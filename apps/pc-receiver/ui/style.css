@@ -15,6 +15,13 @@ header p { margin: 4px 0 24px; font-size: 18px; }
 .permission-card p { margin: 8px 0 12px; font-size: 16px; }
 .permission-card button, .permission-setup > button { min-height: 56px; margin-top: 8px; font-size: 18px; }
 .permission-setup .permission-secondary { background: white; color: #17334a; }
+.pairing { margin-top: 24px; padding: 20px; background: white; border: 2px solid #075a78; border-radius: 18px; display: grid; gap: 12px; }
+.pairing h2 { margin: 0; font-size: 24px; }
+.pairing p { margin: 0; font-size: 17px; }
+.pairing .pin { font-size: 48px; font-weight: 800; letter-spacing: 0.12em; text-align: center; font-variant-numeric: tabular-nums; }
+.pairing .permission-secondary { background: white; color: #17334a; min-height: 56px; font-size: 18px; }
+.candidates { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.candidates button { min-height: 60px; font-size: 18px; }
 .error { color: #9a1e1e; font-size: 18px; }
 .actions, .settings { display: grid; gap: 20px; margin-top: 24px; }
 button { width: 100%; min-height: 72px; border: 2px solid #075a78; border-radius: 16px; background: #086a8d; color: white; font-size: 22px; font-weight: 700; cursor: pointer; }

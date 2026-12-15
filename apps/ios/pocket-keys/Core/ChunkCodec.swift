@@ -10,8 +10,18 @@ enum ChunkCodec {
     }
 
     static func frames<T: Encodable>(for message: T, id: UUID, maximumSize: Int) throws -> [Data] {
+        try frames(json: encode(message), id: id, maximumSize: maximumSize)
+    }
+
+    /// Wire JSON of one message, limited to `maxMessageBytes`.
+    static func encode<T: Encodable>(_ message: T) throws -> Data {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(message)
+        guard data.count <= maxMessageBytes else { throw SendFailure.tooLarge }
+        return data
+    }
+
+    static func frames(json data: Data, id: UUID, maximumSize: Int) throws -> [Data] {
         guard data.count <= maxMessageBytes else { throw SendFailure.tooLarge }
         guard maximumSize >= 20 else { throw SendFailure.transport }
         let capacity = maximumSize - headerSize

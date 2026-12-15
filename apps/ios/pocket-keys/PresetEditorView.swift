@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PresetSettingsView: View {
     @ObservedObject var model: KeyboardModel
+    @ObservedObject var pairing: PairingController
     @AppStorage("largeShortcutButtons") private var largeShortcutButtons = false
     @AppStorage("clearTextGestureEnabled") private var clearTextGestureEnabled = true
     @AppStorage("showTrackpadPage") private var showTrackpadPage = true
@@ -51,25 +52,7 @@ struct PresetSettingsView: View {
                     Text("入力中の下書きはこの端末に自動保存します。履歴保存をオフにしても、既存の履歴は残ります。削除は送信履歴から行えます。")
                         .font(.footnote).foregroundColor(PocketAppearance.secondary)
                 }
-                Section(header: Text("接続先の保護（PC固定）")) {
-                    HStack {
-                        Text("PC制限状態")
-                        Spacer()
-                        Text(model.session.trustedPeerID != nil ? "固定済み（登録PCのみ許可）" : "未固定（最初のPCを許可）")
-                            .foregroundColor(PocketAppearance.secondary)
-                    }
-                    Button("現在接続中のPCを固定") {
-                        _ = model.session.pinConnectedPeer()
-                    }
-                    .disabled(model.session.connectionState != .connected || model.session.connectedPeerID == nil)
-                    if model.session.trustedPeerID != nil {
-                        Button("PCの固定を解除", role: .destructive) {
-                            model.session.revokeTrustedPeer()
-                        }
-                    }
-                    Text("PCを固定すると、別のPCからのBluetooth接続や書き込みを拒否します。")
-                        .font(.footnote).foregroundColor(PocketAppearance.secondary)
-                }
+                PairingSettingsSection(pairing: pairing)
                 Section(header: Text("設定のバックアップと復元")) {
                     NavigationLink(destination: BackupSettingsView(model: model)) {
                         Label("プリセット・テンプレートのバックアップ", systemImage: "arrow.up.arrow.down.square")

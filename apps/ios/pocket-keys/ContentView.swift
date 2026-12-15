@@ -1,7 +1,8 @@
 import SwiftUI
 
 @MainActor struct ContentView: View {
-    @StateObject private var model = KeyboardModel(session: SessionManager(transport: BLETransport()), draftStore: DraftStore())
+    @StateObject private var model: KeyboardModel
+    @StateObject private var pairing: PairingController
     @State private var showSettings = false
     @State private var showPagePicker = false
     @State private var scrollMode = false
@@ -40,6 +41,12 @@ import SwiftUI
     }
     private var templateColumns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: 10), count: sizeCategory.isAccessibilityCategory ? 1 : 2)
+    }
+
+    init() {
+        let transport = BLETransport()
+        _model = StateObject(wrappedValue: KeyboardModel(session: SessionManager(transport: transport), draftStore: DraftStore()))
+        _pairing = StateObject(wrappedValue: transport.pairing)
     }
 
     private var initialStartPage: Int {
@@ -112,7 +119,11 @@ import SwiftUI
             }
         }
         .sheet(isPresented: $showSettings) {
-            PresetSettingsView(model: model) { showTextPage() }
+            PresetSettingsView(model: model, pairing: pairing) { showTextPage() }
+        }
+        // Dismissal is driven by the transport; the sheet's own buttons submit or cancel.
+        .sheet(item: Binding(get: { pairing.pinRequest }, set: { _ in })) { request in
+            PairingPINSheet(pairing: pairing, request: request)
         }
         .fullScreenCover(isPresented: $showPagePicker) {
             pagePicker
@@ -160,6 +171,12 @@ import SwiftUI
                 inputFocused = false
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }
+        }
+        .onChange(of: pairing.pinRequest) { request in
+            // Only one sheet can be presented; the PIN prompt takes precedence.
+            // The editor re-claims first responder on every update while focused, which would
+            // swallow keystrokes meant for the PIN field.
+            if request != nil { showSettings = false; showPagePicker = false; inputFocused = false }
         }
         .onChange(of: model.session.connectionState) { state in
             if state != .connected { latchedModifiers.removeAll() }

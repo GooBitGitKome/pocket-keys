@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>PocketKeys 概要</title>
+<style>
+  :root { --fg:#1b2b3a; --muted:#5b6b7a; --accent:#1f6feb; --bg:#f5f8fb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"Hiragino Sans","Segoe UI","Yu Gothic UI",sans-serif; color:var(--fg); background:#dfe6ee; }
+  section { width:960px; height:540px; margin:24px auto; padding:48px 64px; background:var(--bg); border-radius:12px;
+            box-shadow:0 2px 10px rgba(0,0,0,.12); display:flex; flex-direction:column; page-break-after:always; overflow:hidden; }
+  h1 { font-size:52px; margin:auto 0 8px; } h2 { font-size:32px; margin:0 0 24px; border-left:8px solid var(--accent); padding-left:16px; }
+  p, li { font-size:21px; line-height:1.55; } ul { margin:0; padding-left:1.2em; } li { margin:4px 0; }
+  .sub { color:var(--muted); font-size:24px; margin-bottom:auto; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:32px; }
+  .flow { display:flex; align-items:center; gap:10px; margin:16px 0 28px; font-size:18px; }
+  .box { white-space:nowrap; background:#fff; border:2px solid var(--accent); border-radius:10px; padding:12px 18px; }
+  .arrow { color:var(--accent); font-size:28px; }
+  table { border-collapse:collapse; font-size:19px; width:100%; } td, th { padding:8px 10px; border-bottom:1px solid #c9d4df; text-align:left; vertical-align:top; }
+  th { color:var(--muted); font-weight:600; width:24%; }
+  .note { margin-top:auto; color:var(--muted); font-size:16px; }
+  @media print { body { background:none; } section { margin:0; box-shadow:none; border-radius:0; } }
+</style>
+</head>
+<body>
+
+<section>
+  <h1>PocketKeys</h1>
+  <p class="sub">iPhoneをPCのキーボード・トラックパッドに</p>
+  <p class="note">VirtualKeyboard v2 ／ 2026-12</p>
+</section>
+
+<section>
+  <h2>何ができるか</h2>
+  <div class="flow"><span class="box">iPhone アプリ</span><span class="arrow">→</span><span class="box">暗号化 BLE</span><span class="arrow">→</span><span class="box">PC Receiver（Mac / Windows）</span><span class="arrow">→</span><span class="box">OSへの入力</span></div>
+  <ul>
+    <li>iPhoneで書いた文章をPCへ送る（音声入力も可）</li>
+    <li>ショートカットをワンタップで実行</li>
+    <li>iPhoneをトラックパッドとして使う</li>
+    <li>登録した1台のiPhoneだけが入力できる</li>
+  </ul>
+</section>
+
+<section>
+  <h2>iPhoneアプリ</h2>
+  <div class="cols">
+    <ul>
+      <li><b>文字入力</b>：確認してから送信。PCの完了応答まで文章を保持</li>
+      <li><b>定型文</b>：最大100件、選ぶと入力欄に追記</li>
+      <li><b>送信履歴</b>：最大100件、保護付きで保存</li>
+    </ul>
+    <ul>
+      <li><b>ショートカット</b>：4×4のページ、最大20ページ。Mac/Windowsに自動で読み替え</li>
+      <li><b>トラックパッド</b>：移動・クリック・スクロール・右クリック・ドラッグ</li>
+      <li><b>使いやすさ</b>：片手操作、ダークモード、VoiceOver</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>PC Receiver</h2>
+  <ul>
+    <li>Rust / Tauri 製。macOS と Windows に対応</li>
+    <li>文字はクリップボード経由で貼り付け、元の内容は可能な範囲で戻す</li>
+    <li>キー・ショートカット・ポインタ操作。切断時は押しっぱなしを解除</li>
+    <li>メニューから一時停止・再接続・iPhoneの登録と解除・ログイン時の起動</li>
+    <li>Bluetoothやアクセシビリティの権限が足りなければ案内</li>
+  </ul>
+</section>
+
+<section>
+  <h2>安全な接続</h2>
+  <table>
+    <tr><th>登録</th><td>PCに出る6桁PINをiPhoneに入力（5分・5回まで）。1台だけ</td></tr>
+    <tr><th>方式</th><td>CPace → Noise XXpsk0 で鍵を登録、以降は Noise KK で相互認証</td></tr>
+    <tr><th>通信</th><td>認証後はACKも含めすべて暗号化。改ざんを検知したら切断</td></tr>
+    <tr><th>入力</th><td>登録した相手の認証後だけOSへ入力。物理キーボードには影響しない</td></tr>
+    <tr><th>鍵の保存</th><td>Mac・iPhoneはキーチェーン、Windowsは資格情報マネージャー（そのPCのみ）</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>現状と今後</h2>
+  <div class="cols">
+    <div>
+      <p><b>確認済み</b></p>
+      <ul>
+        <li>Mac + iPhone の実機で登録・入力・再接続</li>
+        <li>違うPINの拒否</li>
+        <li>自動テスト（Rust・Swift）</li>
+      </ul>
+    </div>
+    <div>
+      <p><b>残っていること</b></p>
+      <ul>
+        <li>Windows 実機での確認</li>
+        <li>独立したセキュリティレビュー</li>
+        <li>遅延・電池消費の測定</li>
+        <li>PCのクリップボード取得は未対応</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>

@@ -39,8 +39,13 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
       - name: Run Swift Core package tests
         run: swift test
+      - name: Test iOS secure core FFI
+        run: cargo test --manifest-path apps/ios/secure-core-ffi/Cargo.toml --locked
       - name: Build unsigned iOS application
         run: |
           xcodebuild -project apps/ios/pocket-keys.xcodeproj \

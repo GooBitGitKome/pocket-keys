@@ -8,6 +8,8 @@ type Connection = "connected" | "reconnecting" | "disconnected";
 type ConnectionTiming = { phase: string; elapsedMs: number };
 type InputTiming = { messageId: string | null; frameAssemblyMs: number | null; processingMs: number; dispatchMs: number | null; inputMs: number | null; statusMs: number; ackWriteMs: number };
 type MacPermissions = { accessibility: boolean; bluetooth: "allowed" | "notDetermined" | "denied" | "restricted" | "unknown" };
+type Candidate = { id: string; name: string; rssi: number | null };
+type Pairing = { phase: "scanning" | "choosing" | "pairing"; candidates: Candidate[]; pin: string | null; remainingAttempts: number; expiresInSeconds: number };
 type Snapshot = {
   revision: number;
   state: Connection;
@@ -16,14 +18,54 @@ type Snapshot = {
   autoReconnect: boolean;
   inputReady: boolean;
   autostart: boolean;
-  peerPinned: boolean;
-  canPinPeer: boolean;
+  registration: "unavailable" | "none" | "provisional" | "registered";
+  pairing: Pairing | null;
   connectionTimings: ConnectionTiming[];
   inputTimings: InputTiming[];
 };
-const initial: Snapshot = { revision: 0, state: "disconnected", detail: "準備中", lastConnectionError: null, autoReconnect: true, inputReady: false, autostart: false, peerPinned: false, canPinPeer: false, connectionTimings: [], inputTimings: [] };
+const initial: Snapshot = { revision: 0, state: "disconnected", detail: "準備中", lastConnectionError: null, autoReconnect: true, inputReady: false, autostart: false, registration: "unavailable", pairing: null, connectionTimings: [], inputTimings: [] };
 
 const isMac = navigator.platform.startsWith("Mac");
+
+function PairingPanel({ status, busy, action }: { status: Snapshot; busy: boolean; action: (name: string, args?: Record<string, unknown>) => void }) {
+  const pairing = status.pairing;
+  const [received, setReceived] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { setReceived(Date.now()); }, [pairing?.expiresInSeconds, pairing?.phase]);
+  useEffect(() => {
+    if (pairing?.phase !== "pairing") return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [pairing?.phase]);
+  if (!pairing) {
+    if (status.registration === "registered" || status.registration === "unavailable") return null;
+    return <section className="pairing" aria-label="iPhoneの登録">
+      <h2>iPhoneを登録</h2>
+      <p>登録したiPhone 1台だけが、暗号化された通信でこのPCを操作できます。</p>
+      <button disabled={busy} onClick={() => action("start_pairing")}>登録を始める</button>
+    </section>;
+  }
+  const remaining = Math.max(0, pairing.expiresInSeconds - Math.floor((now - received) / 1000));
+  return <section className="pairing" aria-label="iPhoneの登録">
+    <h2>iPhoneを登録</h2>
+    {pairing.phase === "scanning" && <p role="status">PocketKeysを開いているiPhoneを探しています…</p>}
+    {pairing.phase === "choosing" && <>
+      {pairing.candidates.length === 0
+        ? <p role="status">iPhoneが見つかりません。iPhoneでPocketKeysを開いてから再検索してください。</p>
+        : <><p>登録するiPhoneを選んでください。近いほど信号が強くなります。</p>
+          <ul className="candidates">{pairing.candidates.map(candidate =>
+            <li key={candidate.id}><button disabled={busy} onClick={() => action("choose_pairing_candidate", { id: candidate.id })}>
+              {candidate.name}（信号 {candidate.rssi ?? "不明"}・ID {candidate.id.slice(0, 8)}）</button></li>)}</ul></>}
+      <button className="permission-secondary" disabled={busy} onClick={() => action("rescan_pairing_candidates")}>再検索</button>
+    </>}
+    {pairing.phase === "pairing" && pairing.pin && <>
+      <p>iPhoneに表示される入力欄へ、次のPINを入力してください。</p>
+      <p className="pin" aria-label={`PIN ${pairing.pin.split("").join(" ")}`}>{pairing.pin.slice(0, 3)} {pairing.pin.slice(3)}</p>
+      <p role="status">残り {Math.floor(remaining / 60)}分{String(remaining % 60).padStart(2, "0")}秒・あと{pairing.remainingAttempts}回</p>
+    </>}
+    <button className="permission-secondary" onClick={() => action("cancel_pairing")}>登録を取り消す</button>
+  </section>;
+}
 
 function App() {
   const [status, setStatus] = useState<Snapshot>(initial);
@@ -119,6 +161,7 @@ function App() {
       <p>{status.detail}</p>
       {status.lastConnectionError && status.state !== "connected" && <p>直前の接続エラー：{status.lastConnectionError}</p>}
       {!status.inputReady && status.state === "connected" && macPermissions === null && <p>PCへの入力権限を確認してください</p>}</section>
+    <PairingPanel status={status} busy={busy} action={(name, args) => void action(name, args)} />
     {error && <p className="error" role="alert">{error}</p>}
     <div className="actions">
       <button disabled={busy || status.state === "connected" || !status.autoReconnect} onClick={() => action("reconnect_now")}>今すぐ再接続</button>
@@ -130,7 +173,9 @@ function App() {
       <button onClick={() => action("set_auto_reconnect", { enabled: !status.autoReconnect })}>{status.autoReconnect ? "自動再接続を一時停止" : "自動再接続を再開"}</button>
       <button onClick={() => invoke("request_quit")}>アプリを終了</button>
       <button disabled={busy} onClick={() => action("set_autostart", { enabled: !status.autostart })}>{status.autostart ? "ログイン時の自動起動を解除" : "ログイン時の自動起動を有効にする"}</button>
-      <button disabled={busy || (!status.peerPinned && !status.canPinPeer)} onClick={() => action("set_peer_pin", { enabled: !status.peerPinned })}>{status.peerPinned ? "接続端末の固定を解除" : "接続中の端末を固定"}</button>
+      {(status.registration === "registered" || status.registration === "provisional") && <button disabled={busy} onClick={() => {
+        if (window.confirm("登録したiPhoneを削除します。もう一度使うには再登録が必要です。")) void action("remove_registration");
+      }}>登録したiPhoneを削除</button>}
       {status.connectionTimings.length > 0 && <details>
         <summary>直近の接続段階</summary>
         <ol>{status.connectionTimings.map((timing, index) =>
