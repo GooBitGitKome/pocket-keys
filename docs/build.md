@@ -41,10 +41,12 @@ On Windows x64:
 ```powershell
 npm ci --prefix apps/pc-receiver
 npm run check:versions --prefix apps/pc-receiver
-npm run tauri --prefix apps/pc-receiver -- build --target x86_64-pc-windows-msvc --bundles nsis
+npm run tauri --prefix apps/pc-receiver -- build --target x86_64-pc-windows-msvc --bundles nsis,msi
 ```
 
-The `*-setup.exe` is under `apps/pc-receiver/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`. The Windows bundler is configured to include the WebView2 offline installer; the build itself may require network access to obtain packaging dependencies. Offline installation is a pending acceptance test.
+Under `apps/pc-receiver/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/`, look for `nsis/*-setup.exe` and `msi/*.msi`. The Windows bundler is configured to include the WebView2 offline installer; the build itself may require network access to obtain packaging dependencies. Offline installation is a pending acceptance test.
+
+The [installer workflow](../.github/workflows/installer-build.yml) builds Windows x64 automatically on pushes to `main` affecting `apps/pc-receiver/**` or the workflow itself. To rebuild on demand, select **Run workflow → windows**. Download the unsigned artifact within seven days and compare both installers against `SHA256SUMS.txt` before testing.
 
 On macOS for Apple Silicon:
 
@@ -55,7 +57,7 @@ npm run tauri --prefix apps/pc-receiver -- build --target aarch64-apple-darwin -
 apps/pc-receiver/scripts/package-macos.sh
 ```
 
-The script checks the app executable for arm64 and generates an unsigned `.pkg` under `apps/pc-receiver/src-tauri/target/aarch64-apple-darwin/release/bundle/pkg/`. It does not install or sign the app. A [manual CI workflow](../.github/workflows/installer-build.yml) is also provided for producing short-lived, unsigned test artifacts; its execution and results must be verified separately.
+The script checks the app executable for arm64 and generates an unsigned `.pkg` under `apps/pc-receiver/src-tauri/target/aarch64-apple-darwin/release/bundle/pkg/`. It does not install or sign the app. For manual CI builds, select **Run workflow → macos** or **both**.
 
 Signing, notarization, release readiness, and acceptance checks are tracked in the [distribution design](design/pc-receiver-distribution.md) and [requirements](requirements/pc-receiver-distribution.md).
 

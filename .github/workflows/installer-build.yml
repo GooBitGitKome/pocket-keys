@@ -1,14 +1,26 @@
 name: Build unsigned installer candidates
 
-# Manual internal verification only; no signing, release, or publication.
+# Internal verification only; no signing, release, or publication.
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/pc-receiver/**'
+      - '.github/workflows/installer-build.yml'
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Installer targets
+        type: choice
+        default: both
+        options: [both, windows, macos]
 
 permissions:
   contents: read
 
 jobs:
   windows-x64:
+    if: inputs.platform != 'macos'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,15 +36,35 @@ jobs:
       - run: npm run check:versions --prefix apps/pc-receiver
       - run: cargo test --manifest-path apps/pc-receiver/Cargo.toml --locked
       - run: cargo test --manifest-path apps/pc-receiver/src-tauri/Cargo.toml --locked
-      - run: npm run tauri --prefix apps/pc-receiver -- build --target x86_64-pc-windows-msvc --bundles nsis
+      - run: npm run tauri --prefix apps/pc-receiver -- build --target x86_64-pc-windows-msvc --bundles nsis,msi
+      - name: Collect installers and SHA-256 checksums
+        id: package
+        shell: pwsh
+        run: |
+          $version = (Get-Content apps/pc-receiver/package.json -Raw | ConvertFrom-Json).version
+          "version=$version" >> $env:GITHUB_OUTPUT
+          $bundle = 'apps/pc-receiver/src-tauri/target/x86_64-pc-windows-msvc/release/bundle'
+          $out = New-Item -ItemType Directory -Path installers
+          foreach ($pattern in 'nsis/*-setup.exe', 'msi/*.msi') {
+            $files = @(Get-ChildItem "$bundle/$pattern" -File)
+            if ($files.Count -ne 1 -or $files[0].Length -eq 0) {
+              throw "Expected one non-empty installer for $pattern"
+            }
+            $file = $files[0]
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+            "$hash  $($file.Name)" >> installers/SHA256SUMS.txt
+            Move-Item -LiteralPath $file.FullName -Destination $out.FullName
+          }
       - uses: actions/upload-artifact@v4
         with:
-          name: unsigned-windows-x64-installer
-          path: apps/pc-receiver/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          name: unsigned-windows-x64-installer-${{ steps.package.outputs.version }}-${{ github.sha }}
+          path: installers/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
   macos-arm64:
+    if: github.event_name == 'workflow_dispatch' && inputs.platform != 'windows'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
