@@ -6,10 +6,14 @@
 
 | 対象 | 作成方法 | 現状 |
 |---|---|---|
-| Windows x64 | TauriのNSISで `.exe` を生成し、WebView2オフラインインストーラーを同梱 | 設定済み。署名と実機検証は未完了 |
+| Windows x64 | TauriのNSISで `.exe`、WiXで `.msi` を生成し、WebView2オフラインインストーラーを同梱 | 署名と実機検証は未完了 |
 | macOS arm64 | Tauriで `.app` を作成し、`pkgbuild --component` で `/Applications` 向け `.pkg` を生成 | 署名なし検証用スクリプトを用意。署名、公証、実機検証は未完了 |
 
-[手動CI](../../.github/workflows/installer-build.yml) は検証用の未署名成果物を作り、短期間のワークフロー成果物として保存する。公開やリリースは行わない。利用者向けのプレリリースは責任者が署名・動作検証と内容を確認してから公開する。ローカルコマンドは [ビルドガイド](../build.md) を参照。
+[インストーラー生成CI](../../.github/workflows/installer-build.yml) は `main` の `apps/pc-receiver/` 以下またはこのワークフローが更新されるとWindows版を自動生成する。手動実行では `windows`・`macos`・`both` を選択できる。
+
+GitHubの **Actions → Build unsigned installer candidates → 成功した実行 → Artifacts** から `unsigned-windows-x64-installer-バージョン-コミットSHA` を7日以内にダウンロードする。展開先のPowerShellで `Get-FileHash *.exe,*.msi -Algorithm SHA256` の結果を `SHA256SUMS.txt` と照合し、通常は `.exe`、MSIが必要なら `.msi` のどちらか一方を使用する。照合は破損確認用で署名の代わりにはならない。
+
+未署名の検証用成果物であり、公開やリリースは行わない。利用者向けのプレリリースは責任者が署名・動作検証と内容を確認してから公開する。ローカルコマンドは [ビルドガイド](../build.md) を参照。
 
 ## 正式配布への追加作業
 
