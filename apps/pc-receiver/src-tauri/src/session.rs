@@ -9,7 +9,8 @@ use crate::secure_link::{self, Link};
 use crate::state::record_connection_timing;
 use crate::state::{
     CREDENTIALS_UNAVAILABLE, InputTimingSnapshot, Shared, change_registration, connection_stopped,
-    discard_provisional, own_keys, peer_revoked, push_input_timing, update,
+    discard_provisional, own_keys, peer_revoked, publish, push_input_timing, update,
+    update_if_changed,
 };
 use btleplug::api::Peripheral as _;
 #[cfg(not(target_os = "macos"))]
@@ -247,6 +248,7 @@ pub(crate) async fn connected_session(
         Ok(setup) => setup,
         Err(reason) => return SessionEnd::Unauthenticated(reason),
     };
+    let notifications = secure_link::BufferedNotifications::new(notifications);
     let link = Link::new(device, &rx_char, tx, notifications);
     let end = active_session(app, shared, processor, link, process_started).await;
     let _ = tokio::time::timeout(Duration::from_secs(5), device.unsubscribe(&tx_char)).await;
@@ -432,6 +434,7 @@ pub(crate) async fn serve_session<
     update(app, shared, "connected", "iPhoneからの通信を待っています");
     let mut hide_at = (shared.hide_after_connect.load(Ordering::SeqCst) && input::input_ready())
         .then(|| tokio::time::Instant::now() + Duration::from_secs(2));
+    let mut timings_published = Instant::now();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(30));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     'session: loop {
@@ -493,7 +496,7 @@ pub(crate) async fn serve_session<
                                     None => "iPhoneからの通信を待っています",
                                 };
                                 let status_started = Instant::now();
-                                update(app, shared, "connected", detail);
+                                update_if_changed(app, shared, "connected", detail);
                                 let status_ms = status_started.elapsed().as_millis() as u64;
                                 let ack_started = Instant::now();
                                 link.send_sealed(&mut session, &ack).await?;
@@ -506,8 +509,13 @@ pub(crate) async fn serve_session<
                                     status_ms,
                                     ack_write_ms: ack_started.elapsed().as_millis() as u64,
                                 };
-                                let mut status = shared.status.lock().expect("status lock");
-                                push_input_timing(&mut status.input_timings, timing);
+                                push_input_timing(&mut shared.status.lock().expect("status lock").input_timings, timing);
+                                // The diagnostic timings refresh at most once a second rather than
+                                // re-rendering the window for every input.
+                                if timings_published.elapsed() >= Duration::from_secs(1) {
+                                    publish(app, shared);
+                                    timings_published = Instant::now();
+                                }
                             }
                         }
                     }

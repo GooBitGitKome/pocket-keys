@@ -4,6 +4,8 @@ This file records changes to the source line. Entries under **Unreleased** are n
 
 ## [Unreleased]
 
+- Fix trackpad and shortcut input on macOS growing slower the longer it is used. The Receiver created and discarded its input connection for every event, and enigo then waited about 20 ms per posted event on the main thread, so movement, clicks and shortcuts were processed more slowly than the iPhone sent them. The Receiver now keeps one input connection, buffers BLE notifications so bursts are not dropped and end the session, and refreshes its window only when the status changes. The iPhone no longer logs or re-renders for every pointer movement. Latency on hardware remains to be measured; Windows untested.
+
 - Fix the Receiver's unresponsive iPhone removal button on WebViews without native confirmation prompts. The Receiver now shows confirmation, cancellation and storage errors in the app.
 
 - **Breaking:** Require registering one iPhone with a 6-digit PIN (valid 5 minutes, 5 attempts) shown by the Receiver before any connection. Registration uses CPace and Noise; afterwards every message, including ACKs, is encrypted and authenticated, and unregistered or legacy iPhones cannot send input. Keys are kept in the macOS Keychain or Windows Credential Manager. The previous "pin connected device" option is removed and existing pins are not converted. Physical keyboards and other PC input are unaffected. Draft construction, not independently reviewed; Windows untested.
