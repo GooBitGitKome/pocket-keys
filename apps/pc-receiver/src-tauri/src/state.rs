@@ -153,6 +153,25 @@ pub(crate) fn update(
     publish(app, shared);
 }
 
+/// Like `update`, but publishes only when the visible status changes. Called for every
+/// acknowledged input, where an unconditional publish re-rendered the window each time.
+pub(crate) fn update_if_changed(
+    app: &tauri::AppHandle,
+    shared: &Shared,
+    state: &'static str,
+    detail: &'static str,
+) {
+    let unchanged = {
+        let status = shared.status.lock().expect("status lock");
+        status.state == state
+            && status.detail == detail
+            && status.input_ready == input::input_ready()
+    };
+    if !unchanged {
+        update(app, shared, state, detail);
+    }
+}
+
 pub(crate) fn views(shared: &Shared) -> (&'static str, Option<PairingView>) {
     let registration = match shared
         .credentials
