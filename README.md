@@ -83,7 +83,10 @@ Use these entry points to locate implementation and configuration. The directori
 | [framing.rs](apps/pc-receiver/src/framing.rs) | Assemble incoming V2 chunks / 受信チャンクの復元 |
 | [message.rs](apps/pc-receiver/src/message.rs) | Validate messages and construct ACKs / メッセージ検証とACK生成 |
 | [processor.rs](apps/pc-receiver/src/processor.rs) | Dispatch input and cache duplicate results / 入力処理と重複結果の管理 |
-| [main.rs](apps/pc-receiver/src-tauri/src/main.rs) | Desktop lifecycle, BLE connection, and UI commands / アプリ常駐・BLE接続・画面制御 |
+| [main.rs](apps/pc-receiver/src-tauri/src/main.rs) | Desktop lifecycle and reconnect loop / アプリ常駐・再接続ループ |
+| [discovery.rs](apps/pc-receiver/src-tauri/src/discovery.rs), [session.rs](apps/pc-receiver/src-tauri/src/session.rs) | BLE discovery and authenticated encrypted session / BLE探索・認証済みの暗号化セッション |
+| [pairing_flow.rs](apps/pc-receiver/src-tauri/src/pairing_flow.rs) | PIN registration flow / PINによるiPhone登録 |
+| [commands.rs](apps/pc-receiver/src-tauri/src/commands.rs) | UI commands / 画面からの操作 |
 | [input.rs](apps/pc-receiver/src-tauri/src/input.rs) | OS input adapter / OSへのキー・ポインター入力 |
 | [main.tsx](apps/pc-receiver/ui/main.tsx) | React Receiver menu / PC受信画面 |
 | [tauri.conf.json](apps/pc-receiver/src-tauri/tauri.conf.json) | App identity, window, and bundle settings / アプリ識別子・画面・配布設定 |

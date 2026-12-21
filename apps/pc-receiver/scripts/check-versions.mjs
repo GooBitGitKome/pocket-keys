@@ -29,7 +29,7 @@ const protocol = swift.match(/static let protocolVersion\s*=\s*(\d+)/)?.[1];
 const specification = swift.match(/static let specificationVersion\s*=\s*"([^"]+)"/)?.[1];
 assert.equal(protocol, '2');
 assert.equal(specification, '2.7');
-const desktop = read('../src-tauri/src/main.rs');
+const desktop = read('../src-tauri/src/session.rs');
 assert.ok(desktop.includes(`"protocol_version":${protocol}`));
 assert.ok(desktop.includes(`"specification_version":"${specification}"`));
 assert.ok(desktop.includes('"application_version":env!("CARGO_PKG_VERSION")'));

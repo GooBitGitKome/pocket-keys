@@ -31,7 +31,10 @@ Experiment Mode entry is hidden. Models, protected records, and export code rema
 | Area | Responsibility |
 |---|---|
 | `apps/pc-receiver/src/` | V2 chunk assembly, message validation, bounded duplicate-result cache, ACK generation |
-| `apps/pc-receiver/src-tauri/src/main.rs` | BLE scan, connection/retry, session handling, desktop commands |
+| `apps/pc-receiver/src-tauri/src/main.rs` | App lifecycle, tray, reconnect loop |
+| `apps/pc-receiver/src-tauri/src/discovery.rs`, `session.rs` | BLE scan and candidate ranking; connection, Noise KK authentication, encrypted message handling |
+| `apps/pc-receiver/src-tauri/src/pairing_flow.rs` | PIN pairing (CPace + Noise XXpsk0), provisional registration and recovery |
+| `apps/pc-receiver/src-tauri/src/state.rs`, `commands.rs`, `settings.rs`, `permissions.rs`, `power.rs` | Shared state and snapshots, UI commands, auto-reconnect setting, macOS permissions, power and sleep notifications |
 | `apps/pc-receiver/src-tauri/src/input.rs` and platform helpers | OS key/pointer input, temporary clipboard paste, focus and permission checks |
 | `apps/pc-receiver/ui/` | Connection and control menu, status, permission guidance |
 | `apps/pc-receiver/tests/` | Rust core protocol/fixture regression tests |
