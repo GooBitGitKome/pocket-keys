@@ -1,3 +1,6 @@
+use crate::state::Shared;
+use std::sync::atomic::Ordering;
+
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn pk_external_power() -> i32;
@@ -99,5 +102,65 @@ mod tests {
         assert_eq!(retry_delay_after_attempt(4, 120, false, false), 120);
         assert_eq!(retry_delay_after_attempt(9, 600, false, true), 120);
         assert_eq!(retry_delay_after_attempt(9, 3600, false, true), 300);
+    }
+}
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) static POWER_WAKE: OnceLock<Weak<Shared>> = OnceLock::new();
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    pub(crate) fn pk_install_power_notifications() -> i32;
+    pub(crate) fn pk_remove_power_notifications();
+    pub(crate) fn pk_install_sleep_notifications() -> i32;
+    pub(crate) fn pk_remove_sleep_notifications();
+    fn pk_activity_begin();
+    fn pk_activity_end();
+    pub(crate) fn pk_bluetooth_authorization() -> i32;
+    pub(crate) fn pk_request_accessibility_permission() -> i32;
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "C" {
+    pub(crate) fn pk_windows_power_install() -> i32;
+    pub(crate) fn pk_windows_power_remove();
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_power_changed() {
+    if let Some(shared) = POWER_WAKE.get().and_then(Weak::upgrade) {
+        shared.wake.notify_one();
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_sleep_changed(sleeping: i32) {
+    if let Some(shared) = POWER_WAKE.get().and_then(Weak::upgrade) {
+        shared.suspended.store(sleeping != 0, Ordering::SeqCst);
+        if sleeping == 0 {
+            shared.urgent_attempt.store(true, Ordering::SeqCst);
+        }
+        shared.wake.notify_one();
+    }
+}
+
+/// Keeps macOS from throttling the hidden receiver while a session is active.
+pub(crate) struct InputActivity;
+impl InputActivity {
+    pub(crate) fn begin() -> Self {
+        #[cfg(target_os = "macos")]
+        unsafe {
+            pk_activity_begin();
+        }
+        Self
+    }
+}
+impl Drop for InputActivity {
+    fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        unsafe {
+            pk_activity_end();
+        }
     }
 }
