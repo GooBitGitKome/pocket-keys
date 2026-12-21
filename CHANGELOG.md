@@ -4,6 +4,8 @@ This file records changes to the source line. Entries under **Unreleased** are n
 
 ## [Unreleased]
 
+- Fix the Receiver's unresponsive iPhone removal button on WebViews without native confirmation prompts. The Receiver now shows confirmation, cancellation and storage errors in the app.
+
 - **Breaking:** Require registering one iPhone with a 6-digit PIN (valid 5 minutes, 5 attempts) shown by the Receiver before any connection. Registration uses CPace and Noise; afterwards every message, including ACKs, is encrypted and authenticated, and unregistered or legacy iPhones cannot send input. Keys are kept in the macOS Keychain or Windows Credential Manager. The previous "pin connected device" option is removed and existing pins are not converted. Physical keyboards and other PC input are unaffected. Draft construction, not independently reviewed; Windows untested.
 - **Breaking:** Harden pairing after an AI security review: a device that relays the PIN exchange can no longer register its own key (Noise XXpsk0 instead of XXpsk3), recovery after a lost final confirmation requires a proof bound to the PIN exchange, the iPhone stops holding unauthenticated connections and resumes advertising, the Receiver tries each nearby PocketKeys device instead of failing when several advertise, and Windows keeps keys on the local machine instead of roaming them. Registrations made with earlier builds are discarded; pair again on both devices.
 - Experiment with immediate pointer movement and scroll sending, coalescing pending deltas while transport is busy; physical latency, throughput, and battery impact remain to be measured.

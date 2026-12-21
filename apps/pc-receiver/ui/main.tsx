@@ -71,6 +71,15 @@ function App() {
   const [status, setStatus] = useState<Snapshot>(initial);
   const [busy, setBusy] = useState(false);
   const [settings, setSettings] = useState(false);
+  const removalDialog = React.useRef<HTMLDialogElement>(null);
+  const [removalError, setRemovalError] = useState("");
+  const [removed, setRemoved] = useState(false);
+  const removalNotice = React.useRef<HTMLParagraphElement>(null);
+  const canRemove = status.registration === "registered" || status.registration === "provisional";
+  useEffect(() => {
+    if (canRemove || status.pairing) setRemoved(false);
+    else if (removed) removalNotice.current?.focus();
+  }, [canRemove, status.pairing, removed]);
   const [error, setError] = useState("");
   const [macPermissions, setMacPermissions] = useState<MacPermissions | null>(null);
   const [updateVersion, setUpdateVersion] = useState<string | null>(null);
@@ -126,6 +135,24 @@ function App() {
     catch (cause) { setError(String(cause)); }
     finally { setBusy(false); }
   }
+  async function removeRegistration() {
+    if (busy || !canRemove) return;
+    setBusy(true);
+    setError("");
+    setRemovalError("");
+    try {
+      const next = await invoke<Snapshot>("remove_registration");
+      update(next);
+      if (next.registration === "none") {
+        setRemoved(true);
+        setSettings(false);
+      } else {
+        setRemovalError("登録の削除を確認できませんでした。もう一度お試しください。");
+      }
+    } catch (cause) {
+      setRemovalError(String(cause));
+    } finally { setBusy(false); }
+  }
   const label = status.state === "connected" ? "接続中" : status.state === "reconnecting" ? "再接続中" : "未接続";
   const icon = status.state === "connected" ? "✓" : status.state === "reconnecting" ? "↻" : "○";
   const needsMacPermissions = macPermissions !== null && (!macPermissions.accessibility || macPermissions.bluetooth !== "allowed");
@@ -161,6 +188,9 @@ function App() {
       <p>{status.detail}</p>
       {status.lastConnectionError && status.state !== "connected" && <p>直前の接続エラー：{status.lastConnectionError}</p>}
       {!status.inputReady && status.state === "connected" && macPermissions === null && <p>PCへの入力権限を確認してください</p>}</section>
+    {removed && !canRemove && !status.pairing && <p role="status" tabIndex={-1} ref={removalNotice}>
+      このPCからiPhoneの登録を削除しました。iPhone側に登録が残っている場合は、設定の「PCとのペアリング」から削除してください。
+    </p>}
     <PairingPanel status={status} busy={busy} action={(name, args) => void action(name, args)} />
     {error && <p className="error" role="alert">{error}</p>}
     <div className="actions">
@@ -173,9 +203,22 @@ function App() {
       <button onClick={() => action("set_auto_reconnect", { enabled: !status.autoReconnect })}>{status.autoReconnect ? "自動再接続を一時停止" : "自動再接続を再開"}</button>
       <button onClick={() => invoke("request_quit")}>アプリを終了</button>
       <button disabled={busy} onClick={() => action("set_autostart", { enabled: !status.autostart })}>{status.autostart ? "ログイン時の自動起動を解除" : "ログイン時の自動起動を有効にする"}</button>
-      {(status.registration === "registered" || status.registration === "provisional") && <button disabled={busy} onClick={() => {
-        if (window.confirm("登録したiPhoneを削除します。もう一度使うには再登録が必要です。")) void action("remove_registration");
-      }}>登録したiPhoneを削除</button>}
+      {canRemove && <>
+        <button disabled={busy} aria-haspopup="dialog" onClick={() => {
+          setRemovalError("");
+          removalDialog.current?.showModal();
+        }}>登録したiPhoneを削除</button>
+        <dialog ref={removalDialog} aria-labelledby="remove-title" aria-describedby="remove-detail"
+          onCancel={event => { if (busy) event.preventDefault(); }}>
+          <h2 id="remove-title">iPhoneの登録を削除しますか？</h2>
+          <p id="remove-detail">このiPhoneからの入力を停止します。もう一度使うには再登録が必要です。未接続の場合、iPhone側の登録は残ります。</p>
+          {removalError && <p role="alert" className="error">{removalError}</p>}
+          <div className="actions">
+            <button disabled={busy} onClick={() => removalDialog.current?.close()}>キャンセル</button>
+            <button disabled={busy} className="remove" onClick={() => void removeRegistration()}>{busy ? "削除中…" : "登録を削除する"}</button>
+          </div>
+        </dialog>
+      </>}
       {status.connectionTimings.length > 0 && <details>
         <summary>直近の接続段階</summary>
         <ol>{status.connectionTimings.map((timing, index) =>
