@@ -89,8 +89,13 @@ import Combine
         guard current == nil, connectionState == .connected, !queue.isEmpty else { return }
         current = queue.removeFirst()
         current!.queueWaitMs = Self.elapsedMs(since: current!.enqueuedAt)
-        isSending = true; lastError = nil
-        log("send_started")
+        // Unacknowledged movement is sent many times a second; publishing and logging each one
+        // re-rendered the whole UI and wrote the event log on the main thread during the gesture.
+        if !current!.skipsAck {
+            isSending = true
+            if lastError != nil { lastError = nil }
+            log("send_started")
+        }
         sendCurrentMessage()
     }
 
@@ -143,9 +148,10 @@ import Combine
         case .success: success = true
         case .failure(let error): success = false; lastError = error.localizedDescription
         }
-        log(success ? "send_success" : "send_failed", success: success)
+        if !(success && completed.skipsAck) { log(success ? "send_success" : "send_failed", success: success) }
         sendStartedAt = nil; bleCompletedAt = nil; bleSendMs = nil
-        current = nil; isSending = false
+        current = nil
+        if isSending { isSending = false }
         completed.completion(result)
         processQueue()
     }

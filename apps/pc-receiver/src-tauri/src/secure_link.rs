@@ -1,6 +1,9 @@
 //! Pairing and authenticated Noise sessions over the PocketKeys GATT service.
 //! Wire format: docs/protocol-v2.md 「送受信の形式」. Every failure is terminal for the link.
-use std::time::{Duration, Instant};
+use std::{
+    task::{Context, Poll},
+    time::{Duration, Instant},
+};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use btleplug::{
@@ -24,6 +27,44 @@ pub const PROTOCOL_ERROR: &str = "iPhoneからの応答が正しくありませ�
 pub const LINK_CLOSED: &str = "接続が切れました";
 const WRITE_FAILED: &str = "iPhoneへ送信できません";
 const CRYPTO_FAILED: &str = "暗号化通信を確立できません";
+
+/// btleplug keeps at most 16 undelivered notifications per peripheral and silently drops the
+/// oldest; a lost E2 frame then fails decryption and ends the session. A separate task drains
+/// them into an unbounded queue while input runs or an ACK write is awaited.
+pub struct BufferedNotifications {
+    queue: tokio::sync::mpsc::UnboundedReceiver<ValueNotification>,
+    forwarder: tauri::async_runtime::JoinHandle<()>,
+}
+
+impl BufferedNotifications {
+    pub fn new(mut source: impl Stream<Item = ValueNotification> + Send + Unpin + 'static) -> Self {
+        let (sender, queue) = tokio::sync::mpsc::unbounded_channel();
+        let forwarder = tauri::async_runtime::spawn(async move {
+            while let Some(notification) = source.next().await {
+                if sender.send(notification).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { queue, forwarder }
+    }
+}
+
+impl Stream for BufferedNotifications {
+    type Item = ValueNotification;
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Self::Item>> {
+        self.queue.poll_recv(cx)
+    }
+}
+
+impl Drop for BufferedNotifications {
+    fn drop(&mut self) {
+        self.forwarder.abort();
+    }
+}
 
 pub struct Link<'a, S> {
     device: &'a Peripheral,

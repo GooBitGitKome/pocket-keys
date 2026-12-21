@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     ffi::c_void,
     sync::Mutex,
     thread,
@@ -269,6 +270,28 @@ fn paste_text(_: &mut Enigo, _: &str) -> Result<(), &'static str> {
     Err("CLIPBOARD_READ_FAILED")
 }
 
+thread_local! {
+    /// One input connection per thread (on macOS, the AppKit main thread). enigo's macOS `Drop`
+    /// sleeps about 20 ms for every event posted since creation, so a per-event instance blocked
+    /// the main thread for each movement, click and shortcut and throttled input below the
+    /// iPhone's send rate. A long-lived instance also keeps double-click timing consistent.
+    static ENIGO: RefCell<Option<Enigo>> = const { RefCell::new(None) };
+}
+
+/// Runs `action` with this thread's input connection, creating it on first use. A failed creation
+/// (e.g. missing permission) is not cached, so input works once the permission is granted.
+fn with_enigo(
+    action: impl FnOnce(&mut Enigo) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    ENIGO.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(Enigo::new(&Settings::default()).map_err(|_| "INPUT_FAILED")?);
+        }
+        action(slot.as_mut().expect("created above"))
+    })
+}
+
 fn execute_direct(app: &tauri::AppHandle, message: &Message) -> Result<(), &'static str> {
     // HIToolbox's layout lookup, used by enigo on macOS, requires the AppKit main queue.
     #[cfg(target_os = "macos")]
@@ -289,14 +312,13 @@ fn execute_direct(app: &tauri::AppHandle, message: &Message) -> Result<(), &'sta
     if !unsafe { AXIsProcessTrusted() } {
         return Err("INPUT_FAILED");
     }
-    let mut enigo = Enigo::new(&Settings::default()).map_err(|_| "INPUT_FAILED")?;
-    match message.kind.as_str() {
+    with_enigo(|enigo| match message.kind.as_str() {
         "text" => paste_text(
-            &mut enigo,
+            enigo,
             message.payload["text"].as_str().ok_or("INVALID_PAYLOAD")?,
         ),
         "command" => command(
-            &mut enigo,
+            enigo,
             message.payload["command"]
                 .as_str()
                 .ok_or("INVALID_PAYLOAD")?,
@@ -309,7 +331,7 @@ fn execute_direct(app: &tauri::AppHandle, message: &Message) -> Result<(), &'sta
                 .map(|v| v.as_str().unwrap_or(""))
                 .collect();
             chord(
-                &mut enigo,
+                enigo,
                 &mods,
                 message.payload["key"].as_str().ok_or("INVALID_PAYLOAD")?,
             )
@@ -362,7 +384,7 @@ fn execute_direct(app: &tauri::AppHandle, message: &Message) -> Result<(), &'sta
             _ => Err("INVALID_PAYLOAD"),
         },
         _ => Err("CAPABILITY_UNSUPPORTED"),
-    }
+    })
 }
 
 impl InputSink for DesktopInput {
