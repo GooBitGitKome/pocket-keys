@@ -1,5 +1,6 @@
 use crate::state::Shared;
 use std::sync::atomic::Ordering;
+use std::sync::{OnceLock, Weak};
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
