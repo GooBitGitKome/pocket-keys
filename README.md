@@ -70,7 +70,9 @@ Use these entry points to locate implementation and configuration. The directori
 | iOS file | Purpose / 役割 |
 |---|---|
 | [PocketKeysApp.swift](apps/ios/pocket-keys/PocketKeysApp.swift) | SwiftUI app entry point / iOSアプリの起点 |
-| [ContentView.swift](apps/ios/pocket-keys/ContentView.swift) | Main sender interface / 送信画面の構成 |
+| [ContentView.swift](apps/ios/pocket-keys/ContentView.swift) | Main sender interface and its state / 送信画面の構成と状態 |
+| [InputPageView.swift](apps/ios/pocket-keys/InputPageView.swift), [ShortcutPageView.swift](apps/ios/pocket-keys/ShortcutPageView.swift), [TemplatePageView.swift](apps/ios/pocket-keys/TemplatePageView.swift), [TrackpadPageView.swift](apps/ios/pocket-keys/TrackpadPageView.swift) | Text, shortcut, template, and trackpad pages / 入力・ショートカット・定型文・トラックパッドの各ページ |
+| [PageNavigation.swift](apps/ios/pocket-keys/PageNavigation.swift), [SendControls.swift](apps/ios/pocket-keys/SendControls.swift) | Page switching and send button / ページ移動と送信操作 |
 | [BLETransport.swift](apps/ios/pocket-keys/BLETransport.swift) | CoreBluetooth Peripheral and GATT transport / iPhone側BLE通信 |
 | [KeyboardModel.swift](apps/ios/pocket-keys/Core/KeyboardModel.swift) | Editor, send, and shortcut state / 入力・送信・ショートカットの状態 |
 | [SessionManager.swift](apps/ios/pocket-keys/Core/SessionManager.swift) | Message queue, ACK, retry, and connection state / 送信順序・ACK・再送・接続状態 |
